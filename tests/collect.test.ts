@@ -1,0 +1,208 @@
+import { beforeAll, describe, expect, test } from "vitest";
+import { collect, shortNames, type Collection, type SourceDocument } from "../src/core/collect.ts";
+import { readFiles } from "../src/core/read-files.ts";
+import { sampleFiles } from "../src/samples/documents.ts";
+import { documentsOf, file } from "./helpers.ts";
+
+const HEAD = ["신청번호", "품명", "금액"];
+const kinds = (c: Collection) => c.issues.map((i) => i.kind);
+const numbers = (c: Collection, key: string) => c.rows.map((r) => r.values[c.columns.findIndex((x) => x.key === key)]?.number);
+const total = (c: Collection) => c.totals.map((t) => t.value);
+
+describe("예시 문서 아홉 개", () => {
+  let sources: SourceDocument[];
+  let result: Collection;
+  beforeAll(async () => {
+    sources = await readFiles(sampleFiles().map((f) => file(f.name, f.bytes)));
+    result = collect(sources);
+  });
+
+  test("서로 다른 양식을 같은 열로 모은다", () => {
+    expect(result.columns.map((c) => c.label)).toEqual(["신청번호", "부서", "품명", "수량", "단가", "금액", "비고"]);
+    expect(result.documents.map((d) => [d.label, d.status, d.rows])).toEqual([
+      ["총무팀", "ok", 4],
+      ["영업팀", "check", 3],
+      ["디자인팀", "ok", 3],
+      ["물류팀", "ok", 3],
+      ["고객지원팀", "check", 3],
+      ["연구팀", "ok", 3],
+      ["생산팀", "check", 3],
+      ["매장팀", "check", 3],
+      ["시설팀", "failed", 0],
+    ]);
+  });
+
+  test("합계는 손으로 더한 값과 같다", () => {
+    const byHand = [
+      480_000, 60_000, 356_000, 310_000, // 총무팀
+      105_000, 420_000, 168_000, // 영업팀
+      300_000, 480_000, 180_000, // 디자인팀 (만원)
+      216_000, 150_000, 550_000, // 물류팀
+      336_000, 528_000, // 고객지원팀. '567,000원(예정)'은 빠진다
+      640_000, 120_000, 430_000, // 연구팀 (천원)
+      370_000, 192_000, 60_000, // 생산팀
+      120_000, 420_000, 90_000, // 매장팀
+    ];
+    expect(result.totals).toEqual([{ column: 5, value: BigInt(byHand.reduce((a, b) => a + b)), unread: 1 }]);
+    expect(result.totals[0]!.value).toBe(7_081_000n);
+  });
+
+  test("사람이 볼 곳 여섯 군데를 짚는다", () => {
+    expect(result.issues.map((i) => [i.kind, i.places.map((p) => result.documents[p.document]!.label)])).toEqual([
+      ["empty", ["고객지원팀"]],
+      ["number", ["고객지원팀"]],
+      ["columns", ["생산팀"]],
+      ["total", ["생산팀"]],
+      ["failed", ["시설팀"]],
+      ["duplicate", ["영업팀", "매장팀"]],
+    ]);
+  });
+
+  test("짚은 자리가 원본의 그 칸을 가리킨다", () => {
+    const place = result.issues.find((i) => i.kind === "number")!.places[0]!;
+    const cell = sources[place.document]!.tables.find((t) => t.no === place.table)!.cells.find((c) => c.x === place.x && c.y === place.y);
+    expect(cell!.text).toBe("567,000원(예정)");
+    expect(result.rows[place.row!]!.values[place.column!]!.text).toBe("567,000원(예정)");
+  });
+
+  test("빼 둔 표를 사용자가 넣거나, 들어간 표를 뺄 수 있다", () => {
+    const added = collect(sources, { tables: { "0:1": true } });
+    expect(added.rows.length).toBeGreaterThanOrEqual(result.rows.length);
+    expect(added.columns.map((c) => c.key)).toContain("담당");
+    const removed = collect(sources, { tables: { "0:2": false } });
+    expect(removed.rows).toHaveLength(21);
+  });
+
+  test("금액 열과 겹침 기준을 바꾸면 다시 센다", () => {
+    expect(kinds(collect(sources, { duplicateKey: null }))).not.toContain("duplicate");
+    expect(collect(sources, { kinds: { 금액: "text" } }).totals).toEqual([]);
+  });
+});
+
+describe("숫자와 합계", () => {
+  test("세로로 합친 금액은 한 번만 더하고 알려 준다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, ["1", "가", { text: "30,000", h: 2 }], ["2", "나"], ["3", "정정", "-2,000"]] }));
+    expect(numbers(c, "금액")).toEqual([30_000, null, -2000]);
+    expect(total(c)).toEqual([28_000n]);
+    expect(kinds(c)).toEqual(["merged"]);
+  });
+
+  test("여러 열에 걸친 금액은 더하지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [["품명", "단가", "금액"], ["가", { text: "별도 협의", w: 2 }], ["나", "100", "200"]] }));
+    expect(total(c)).toEqual([200n]);
+    expect(kinds(c)).toEqual(["number"]);
+  });
+
+  test("단가는 더하지 않고, 금액 열이 여럿이면 따로 더한다", async () => {
+    const c = collect(await documentsOf({ rows: [["사업", "단가", "국비 금액", "지방비 금액"], ["가", "10", "100", "20"], ["나", "10", "200", "30"]] }));
+    expect(c.totals.map((t) => [c.columns[t.column]!.label, t.value])).toEqual([["국비 금액", 300n], ["지방비 금액", 50n]]);
+  });
+
+  test("두 줄 머리글은 이름을 이어 붙인다", async () => {
+    const c = collect(
+      await documentsOf({
+        rows: [
+          [{ text: "부서", h: 2 }, { text: "사업비", w: 2 }],
+          [{ text: "국비", x: 1 }, { text: "지방비", x: 2 }],
+          ["총무", "1,000", "2,000"],
+        ],
+      }),
+    );
+    expect(c.columns.map((x) => x.label)).toEqual(["부서", "사업비·국비", "사업비·지방비"]);
+    expect(total(c)).toEqual([1000n, 2000n]);
+  });
+
+  test("표 위에 적힌 단위를 곱하면 확인할 곳에 남긴다", async () => {
+    const c = collect(await documentsOf({ before: "(단위: 천원)", rows: [HEAD, ["1", "가", "150"], ["2", "나", "20,000원"]] }));
+    expect(numbers(c, "금액")).toEqual([150_000, 20_000]);
+    expect(kinds(c)).toEqual(["unit"]);
+  });
+
+  test("'-'는 값이 없다는 뜻으로 보고 알리지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, ["1", "가", "-"], ["2", "나", "100"]] }));
+    expect(c.issues).toEqual([]);
+    expect(c.totals[0]).toMatchObject({ value: 100n, unread: 0 });
+  });
+
+  test("합계·소계·빈 줄·안내 줄은 모으지 않는다", async () => {
+    const c = collect(
+      await documentsOf({
+        rows: [
+          ["연번", "품명", "금액"],
+          ["1", "가", "100"],
+          [{ text: "소  계", w: 2 }, { text: "100", x: 2 }],
+          ["2", "계산기", "200"],
+          ["3", "", ""],
+          ["", "", ""],
+          [{ text: "※ 부가세 포함", w: 3 }],
+          [{ text: "합 계", w: 2 }, { text: "300", x: 2 }],
+        ],
+      }),
+    );
+    expect(c.rows.map((r) => r.values.map((v) => v?.text))).toEqual([["1", "가", "100"], ["2", "계산기", "200"]]);
+    expect(c.issues).toEqual([]);
+    expect(c.documents[0]!.notes).toContain("합계 줄은 빼고, 적힌 합계가 맞는지 확인했습니다");
+  });
+
+  test("읽지 못한 금액이 있으면 적힌 합계가 틀렸다고 말하지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, ["1", "가", "미정"], ["2", "나", "200"], [{ text: "합계", w: 2 }, { text: "500", x: 2 }]] }));
+    expect(kinds(c)).toEqual(["number"]);
+  });
+});
+
+describe("겹치는 줄", () => {
+  test("번호 열이 없으면 줄 전체가 같을 때만 알린다", async () => {
+    const rows = [["품명", "규격", "금액"], ["가", "대", "100"], ["나", "소", "200"]];
+    const c = collect(await documentsOf({ rows }, { rows: [rows[0]!, ["가", "대", "100"], ["나", "대", "200"]] }));
+    expect(c.duplicateKey).toBeNull();
+    expect(c.issues.map((i) => [i.kind, i.places.map((p) => p.row)])).toEqual([["duplicate", [0, 2]]]);
+  });
+
+  test("문서마다 1부터 매긴 '번호'는 겹침으로 보지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [["번호", "품명", "금액"], ["1", "가", "100"]] }, { rows: [["번호", "품명", "금액"], ["1", "나", "200"]] }));
+    expect(c.issues).toEqual([]);
+  });
+});
+
+describe("파일 다루기", () => {
+  test("깨진 파일이 섞여도 나머지를 끝까지 읽는다", async () => {
+    const good = sampleFiles()[0]!;
+    const docs = await readFiles([
+      file("깨짐.hwpx", new Uint8Array([0x50, 0x4b, 3, 4, 9, 9])),
+      { name: "못 읽음.hwpx", size: 1, arrayBuffer: () => Promise.reject(new Error("읽기 실패")) },
+      { name: "큼.hwpx", size: 1e9, arrayBuffer: () => Promise.reject(new Error("부르면 안 됨")) },
+      file("좋음.hwpx", good.bytes),
+      file("좋음.hwpx", good.bytes),
+    ]);
+    expect(docs.map((d) => [d.name, d.failure !== null, d.tables.length])).toEqual([
+      ["깨짐.hwpx", true, 0],
+      ["못 읽음.hwpx", true, 0],
+      ["큼.hwpx", true, 0],
+      ["좋음.hwpx", false, 2],
+      ["좋음 (2).hwpx", false, 2],
+    ]);
+    const c = collect(docs);
+    expect(c.rows).toHaveLength(8);
+    expect(kinds(c).filter((k) => k === "failed")).toHaveLength(3);
+  });
+
+  test("모두 실패해도 멈추지 않는다", async () => {
+    const c = collect(await readFiles([file("a.hwp", new Uint8Array([1]))]));
+    expect(c).toMatchObject({ rows: [], columns: [], totals: [] });
+    expect(kinds(c)).toEqual(["failed"]);
+  });
+
+  test("모양이 전혀 다른 문서는 모으지 않고 알린다", async () => {
+    const rows = [HEAD, ["1", "가", "100"], ["2", "나", "100"]];
+    const c = collect(await documentsOf({ rows }, { rows: [HEAD, ["3", "다", "100"]] }, { rows: [["성별", "나이"], ["여", "20"]] }));
+    expect(c.documents[2]).toMatchObject({ status: "skipped", rows: 0 });
+    expect(kinds(c)).toEqual(["shape"]);
+  });
+
+  test("파일 이름에서 겹치는 앞뒤를 뺀다", () => {
+    expect(shortNames(["신청서_총무팀_최종.hwpx", "신청서_영업팀_최종.hwpx"])).toEqual(["총무팀", "영업팀"]);
+    expect(shortNames(["가.hwpx", "나.hwp"])).toEqual(["가", "나"]);
+    expect(shortNames(["신청서.hwpx", "신청서_2.hwpx"])).toEqual(["신청서", "신청서_2"]);
+    expect(shortNames(["하나.hwpx"])).toEqual(["하나"]);
+  });
+});

@@ -1,0 +1,43 @@
+{
+  "name": "hwpx-table-collector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "여러 한글 문서(HWPX)에 흩어진 표를 브라우저 안에서 엑셀 한 개로 모으는 도구",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/geonu01/hwpx-table-collector.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "node scripts/licenses.ts && vite build",
+    "preview": "vite preview --base /hwpx-table-collector/ --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir tests",
+    "test:e2e": "playwright test",
+    "samples": "node scripts/samples.ts"
+  },
+  "dependencies": {
+    "fast-xml-parser": "5.12.2",
+    "fflate": "0.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "write-excel-file": "4.1.23"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "axe-core": "4.14.1",
+    "read-excel-file": "9.3.32",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
