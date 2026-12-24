@@ -1,0 +1,116 @@
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import readExcelFile from "read-excel-file/node";
+
+const sampleButton = (page: Page) => page.getByRole("button", { name: "예시 문서로 해 보기" });
+const resultTitle = (page: Page) => page.locator("#result-title");
+
+async function openResult(page: Page) {
+  await page.goto("./");
+  await sampleButton(page).click();
+  await expect(resultTitle(page)).toHaveText("문서 8개에서 25줄을 모았습니다");
+}
+
+async function downloadExcel(page: Page) {
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "엑셀로 받기" }).click()]);
+  return { name: download.suggestedFilename(), sheets: await readExcelFile(readFileSync(await download.path())) };
+}
+
+test("한 번 눌러 모은 표와 확인할 곳을 보고 엑셀을 받는다", async ({ page }) => {
+  await openResult(page);
+  await expect(page.locator(".figure")).toContainText("7,081,000원");
+  await expect(page.locator(".issue")).toHaveCount(6);
+  await expect(page.locator(".data tbody tr")).toHaveCount(25);
+
+  const { name, sheets } = await downloadExcel(page);
+  expect(name).toMatch(/^모은표_\d{4}-\d{2}-\d{2}\.xlsx$/);
+  expect(sheets.map((s) => s.sheet)).toEqual(["모은 표", "확인할 곳", "원문", "문서별 결과"]);
+  const onScreen = await page.locator(".data tbody tr").evaluateAll((rows) => rows.map((r) => r.querySelector("td:nth-of-type(3)")!.textContent));
+  expect(sheets[0]!.data.slice(1).map((row) => row[4])).toEqual(onScreen);
+});
+
+test("확인할 곳을 고르면 원본과 모은 표의 같은 자리를 짚는다", async ({ page }) => {
+  await openResult(page);
+  await page.getByRole("button", { name: /금액을 숫자로 읽지 못했습니다/ }).last().click();
+  await expect(page.locator(".issue[data-open=true] .source-table .mark-ink")).toHaveText("567,000원(예정)");
+  await expect(page.locator(".data tr[data-selected=true]")).toContainText("E-502");
+
+  // 표에서 겹친 번호를 누르면 두 문서의 원본이 함께 나온다.
+  await page.locator(".data").getByRole("button", { name: /B-202/ }).first().click();
+  await expect(page.locator(".issue[data-open=true] figcaption")).toHaveText(["원본 · 비품신청서_영업팀.hwpx", "원본 · 비품신청서_매장팀.hwpx"]);
+});
+
+test("문서를 고르면 맞춘 내용과 원본이 나오고, 뺀 표를 넣을 수 있다", async ({ page }) => {
+  await openResult(page);
+  const list = page.locator(".documents");
+  await list.getByRole("button", { name: /물류팀/ }).click();
+  await expect(list).toContainText("열 순서를 다른 문서에 맞췄습니다");
+  await expect(page.locator(".original .source-table")).toContainText("전동 운반차 배터리");
+  await expect(page.locator(".data tbody tr")).toHaveCount(3);
+
+  await list.getByRole("checkbox", { name: /표 2/ }).uncheck();
+  await expect(resultTitle(page)).toHaveText("문서 7개에서 22줄을 모았습니다");
+  await list.getByRole("checkbox", { name: /표 2/ }).check();
+  await expect(resultTitle(page)).toHaveText("문서 8개에서 25줄을 모았습니다");
+});
+
+test("내 파일을 고르거나 끌어다 놓을 수 있고, 깨진 파일이 섞여도 계속한다", async ({ page }) => {
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles([
+    { name: "비품신청서_총무팀.hwpx", mimeType: "application/octet-stream", buffer: readFileSync("samples/비품신청서_총무팀.hwpx") },
+    { name: "깨진 파일.hwpx", mimeType: "application/octet-stream", buffer: Buffer.from("PK\u0003\u0004 망가진 내용") },
+  ]);
+  await expect(resultTitle(page)).toHaveText("문서 1개에서 4줄을 모았습니다");
+  await expect(page.locator(".issues")).toContainText("HWPX 파일이 아니거나 손상된 파일입니다");
+
+  await page.getByRole("button", { name: "새로 시작" }).click();
+  const bytes = [...readFileSync("samples/비품신청서_영업팀.hwpx")];
+  const data = await page.evaluateHandle((content) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(content)], "영업팀.hwpx"));
+    return transfer;
+  }, bytes);
+  await page.dispatchEvent(".app", "dragover", { dataTransfer: data });
+  await expect(page.locator(".drop-cover")).toBeVisible();
+  await page.dispatchEvent(".app", "drop", { dataTransfer: data });
+  await expect(resultTitle(page)).toHaveText("문서 1개에서 3줄을 모았습니다");
+});
+
+test("키보드만으로 처음부터 엑셀까지 쓴다", async ({ page }) => {
+  await page.goto("./");
+  await expect(sampleButton(page)).toBeVisible();
+  const focusByTab = async (name: RegExp, limit = 80) => {
+    for (let i = 0; i < limit; i++) {
+      await page.keyboard.press("Tab");
+      const focused = await page.evaluate(() => {
+        const e = document.activeElement as HTMLElement;
+        const outline = getComputedStyle(e).outlineStyle;
+        return { text: e.textContent!.replace(/\s+/g, " ").trim(), visible: outline !== "none" };
+      });
+      if (name.test(focused.text)) {
+        expect(focused.visible, "초점 테두리가 보여야 한다").toBe(true);
+        return;
+      }
+    }
+    throw new Error(`Tab으로 닿지 않습니다: ${name}`);
+  };
+  await focusByTab(/^예시 문서로 해 보기$/);
+  await page.keyboard.press("Enter");
+  await expect(resultTitle(page)).toBeFocused();
+  await focusByTab(/^엑셀로 받기$/);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  expect(download.suggestedFilename()).toContain("모은표");
+  await focusByTab(/문서에 적힌 합계가 맞지 않습니다/);
+  await page.keyboard.press("Space");
+  await expect(page.locator(".issue[data-open=true]")).toContainText("662,000원");
+});
+
+test("큰 표도 나눠 그리고, 짚은 곳까지 바로 간다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const rows = [["신청번호", "품명", "금액"], ...Array.from({ length: 2000 }, (_, i) => [`N-${i}`, `물건 ${i}`, i === 1500 ? "미정" : "1,000"])];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "큰 표.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
+  await expect(resultTitle(page)).toHaveText("문서 1개에서 2,000줄을 모았습니다");
+  await expect(page.locator(".data tr[data-selected=true]")).toBeInViewport();
+  expect(await page.locator(".data tbody tr").count()).toBeLessThan(2000);
+});
