@@ -100,7 +100,8 @@ test("키보드만으로 처음부터 엑셀까지 쓴다", async ({ page }) => 
   await focusByTab(/^엑셀로 받기$/);
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
   expect(download.suggestedFilename()).toContain("모은표");
-  await focusByTab(/문서에 적힌 합계가 맞지 않습니다/);
+  // Firefox는 스크롤되는 영역에도 초점을 준다. 번호로 시작하는 글이 목록의 단추다.
+  await focusByTab(/^4문서에 적힌 합계가 맞지 않습니다/);
   await page.keyboard.press("Space");
   await expect(page.locator(".issue[data-open=true]")).toContainText("662,000원");
 });

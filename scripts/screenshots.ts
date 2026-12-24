@@ -50,7 +50,7 @@ await share.evaluate(() => document.fonts.ready);
 await share.addStyleTag({
   content: `.topbar, .footer, .actions, .hint, .scope, .start .text-button { display: none !important }
     .start { grid-template-columns: 400px 1fr; gap: 24px; padding: 0 24px 0 64px }
-    .start h1 { font-size: 48px } .lead { font-size: 21px } .desk { padding-top: 24px }`,
+    .start h1 { font-size: 48px } .lead { font-size: 21px } .desk { max-width: 620px }`,
 });
 await share.screenshot({ path: "public/preview.png" });
 
