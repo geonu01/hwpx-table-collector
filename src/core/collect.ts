@@ -422,7 +422,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
           value.covered = !isStart;
           if (isStart) {
             reading[x]!.unread += 1;
-            report("number", "여러 열에 걸쳐 합친 칸입니다", `적힌 글자는 '${cell.text}'입니다. 어느 열의 값인지 알 수 없어 합계에서 뺐습니다.`, [here]);
+            report("number", "여러 열에 걸쳐 합친 칸입니다", `적힌 글자는 '${clip(cell.text)}'입니다. 어느 열의 값인지 알 수 없어 합계에서 뺐습니다.`, [here]);
           }
           return;
         }
@@ -437,7 +437,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
           report(
             "number",
             `${object(column.label)} 숫자로 읽지 못했습니다`,
-            `적힌 글자는 '${cell.text}'입니다. ${column.summed ? "그대로 옮기고 합계에서는 뺐습니다" : "숫자로 바꾸지 않고 그대로 옮겼습니다"}.`,
+            `적힌 글자는 '${clip(cell.text)}'입니다. ${column.summed ? "그대로 옮기고 합계에서는 뺐습니다" : "숫자로 바꾸지 않고 그대로 옮겼습니다"}.`,
             [here],
           );
           return;
@@ -525,38 +525,57 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     return columns.find((c) => KEY_NAME.test(c.key))?.key ?? null;
   }
 
+  /**
+   * 같은 번호가 여러 문서에 있거나, 내용까지 똑같은 줄이 있으면 겹친 것으로 본다.
+   * 한 문서에서 번호 하나에 품목 여러 줄이 달린 것은 흔한 양식이라 알리지 않는다.
+   */
   function findDuplicates(): void {
     const key = duplicateKey();
     const at = key === null ? -1 : (columnIndex.get(key) ?? -1);
-    const content = (row: Row) =>
-      row.values.map((v, i) => (v?.text && !LINE_NUMBER_NAME.test(columns[i]!.key) ? compact(v.text) : "")).join("\u0000");
-    const groups = new Map<string, number[]>();
-    rows.forEach((row, i) => {
-      const id = at >= 0 ? compact(row.values[at]?.text ?? "") : "";
-      const filled = row.values.filter((v) => v?.text).length;
-      if (!id && filled < 3) return;
-      const name = id ? `키 ${id}` : `줄 ${content(row)}`;
-      const group = groups.get(name);
-      if (group) group.push(i);
-      else groups.set(name, [i]);
-    });
-    for (const [name, hits] of groups) {
-      if (hits.length < 2) continue;
-      const same = new Set(hits.map((i) => content(rows[i]!))).size === 1;
-      const byKey = name.startsWith("키 ");
-      const title = byKey ? `${columns[at]!.label} ${topic(rows[hits[0]!]!.values[at]!.text)} ${hits.length}번 나옵니다` : `똑같은 줄이 ${hits.length}번 나옵니다`;
+    const keyOf = (r: number) => (at < 0 ? "" : compact(rows[r]!.values[at]?.text ?? ""));
+    const contentOf = (r: number) =>
+      rows[r]!.values.map((v, i) => (v?.text && !LINE_NUMBER_NAME.test(columns[i]!.key) ? compact(v.text) : "")).join("\u0000");
+    const group = (list: number[], by: (r: number) => string) => {
+      const groups = new Map<string, number[]>();
+      for (const r of list) {
+        const name = by(r);
+        const found = groups.get(name);
+        if (found) found.push(r);
+        else groups.set(name, [r]);
+      }
+      return [...groups.values()].filter((g) => g.length > 1);
+    };
+    const all = rows.map((_, r) => r);
+    const documentsIn = (list: number[]) => new Set(list.map((r) => rows[r]!.document)).size;
+
+    for (const hits of group(all.filter(keyOf), keyOf)) {
+      if (documentsIn(hits) === 1) {
+        for (const same of group(hits, contentOf)) reportDuplicate(same, true);
+        continue;
+      }
+      const seen = new Set<number>();
+      reportDuplicate(
+        hits.filter((r) => !seen.has(rows[r]!.document) && seen.add(rows[r]!.document)),
+        true,
+      );
+    }
+    // 번호가 없는 줄은 세 칸 이상이 모두 같을 때만 본다. 두어 칸이 같은 일은 우연히도 생긴다.
+    const unnumbered = all.filter((r) => !keyOf(r) && rows[r]!.values.filter((v) => v?.text).length >= 3);
+    for (const hits of group(unnumbered, contentOf)) reportDuplicate(hits, false);
+
+    function reportDuplicate(hits: number[], byKey: boolean): void {
+      const number = byKey ? `${columns[at]!.label} ${topic(rows[hits[0]!]!.values[at]!.text)}` : "";
       const differing = columns.filter((_, i) => new Set(hits.map((r) => compact(rows[r]!.values[i]?.text ?? ""))).size > 1);
-      const detail = same
-        ? "내용까지 같은 줄입니다. 두 번 낸 것이면 엑셀에서 한 줄을 지워 주세요. 지금은 합계에 모두 들어 있습니다."
-        : `${quote(differing.map((c) => c.label))} 내용이 서로 다릅니다. 두 번 낸 것인지 확인하세요. 지금은 합계에 모두 들어 있습니다.`;
+      const across = documentsIn(hits);
       report(
         "duplicate",
-        title,
-        detail,
-        hits.map((i) => {
-          const row = rows[i]!;
-          const cell = at >= 0 ? row.values[at]?.cell : undefined;
-          return { document: row.document, table: row.table, y: row.y, x: byKey ? (cell?.x ?? null) : null, row: i, column: byKey ? at : null };
+        !byKey ? `똑같은 줄이 ${hits.length}번 나옵니다` : across > 1 ? `${number} ${across}개 문서에 있습니다` : `${number} ${hits.length}번 나옵니다`,
+        differing.length === 0
+          ? "내용까지 같은 줄입니다. 두 번 낸 것이면 엑셀에서 한 줄을 지워 주세요. 지금은 합계에 모두 들어 있습니다."
+          : `${quote(differing.map((c) => c.label))} 내용이 서로 다릅니다. 두 번 낸 것인지 확인하세요. 지금은 합계에 모두 들어 있습니다.`,
+        hits.map((r) => {
+          const row = rows[r]!;
+          return { document: row.document, table: row.table, y: row.y, x: byKey ? row.values[at]!.cell.x : null, row: r, column: byKey ? at : null };
         }),
       );
     }
@@ -577,6 +596,9 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
 }
 
 // ── 글 다듬기 ─────────────────────────────────────────────────────────────
+
+/** 설명에 넣을 만큼만 남긴다. 전체 글자는 표와 원본에 있다. */
+const clip = (text: string) => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
 
 const quote = (names: string[]) => names.map((n) => `'${n}'`).join(", ");
 

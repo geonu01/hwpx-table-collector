@@ -21,7 +21,7 @@ type CellInput = CellObject | null;
 function text(value: string, more: Partial<CellObject> = {}): CellInput {
   if (!value) return Object.keys(more).length > 0 ? ({ value: "", type: String, ...more } as CellObject) : null;
   const kept = value.length > CELL_LIMIT ? value.slice(0, CELL_LIMIT - CUT_MARK.length) + CUT_MARK : value;
-  return { value: kept, type: String, format: "@", alignVertical: "top", wrap: kept.includes("\n"), ...more } as CellObject;
+  return { value: kept, type: String, format: "@", alignVertical: "top", indent: 1, wrap: kept.includes("\n"), ...more } as CellObject;
 }
 
 const number = (value: number, more: Partial<CellObject> = {}) =>
@@ -29,7 +29,7 @@ const number = (value: number, more: Partial<CellObject> = {}) =>
 
 /** 제목 줄. numeric에 적은 열은 아래 숫자와 같이 오른쪽에 맞춘다. */
 const head = (labels: string[], numeric: number[] = []): SheetRow =>
-  labels.map((label, i) => ({ value: label, type: String, align: numeric.includes(i) ? "right" : "left", ...HEAD }) as CellObject);
+  labels.map((label, i) => ({ value: label, type: String, ...(numeric.includes(i) ? { align: "right" } : { align: "left", indent: 1 }), ...HEAD }) as CellObject);
 
 function columnLetter(index: number): string {
   let letters = "";

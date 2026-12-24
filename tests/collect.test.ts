@@ -253,6 +253,23 @@ describe("겹치는 줄", () => {
     expect(c.issues.map((i) => [i.kind, i.places.map((p) => p.row)])).toEqual([["duplicate", [0, 2]]]);
   });
 
+  test("한 문서에서 번호 하나에 여러 줄이 달린 것은 겹침이 아니다", async () => {
+    const c = collect(
+      await documentsOf({ rows: [HEAD, [{ text: "N-1", h: 2 }, "가", "100"], [{ text: "나", x: 1 }, "200"], ["N-2", "다", "300"], ["N-2", "라", "400"]] }),
+    );
+    expect(c.issues).toEqual([]);
+  });
+
+  test("한 문서 안에서도 내용까지 같은 줄은 알린다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, ["N-1", "가", "100"], ["N-1", "나", "200"], ["N-1", "가", "100"]] }));
+    expect(c.issues.map((i) => [i.title, i.places.map((p) => p.row)])).toEqual([["신청번호 N-1이 2번 나옵니다", [0, 2]]]);
+  });
+
+  test("다른 문서에 같은 번호가 있으면 문서마다 한 곳씩 짚는다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, [{ text: "N-1", h: 2 }, "가", "100"], [{ text: "나", x: 1 }, "200"]] }, { rows: [HEAD, ["N-1", "가", "100"]] }));
+    expect(c.issues.map((i) => [i.title, i.places.map((p) => p.row)])).toEqual([["신청번호 N-1이 2개 문서에 있습니다", [0, 2]]]);
+  });
+
   test("문서마다 1부터 매긴 '번호'는 겹침으로 보지 않는다", async () => {
     const c = collect(await documentsOf({ rows: [["번호", "품명", "금액"], ["1", "가", "100"]] }, { rows: [["번호", "품명", "금액"], ["1", "나", "200"]] }));
     expect(c.issues).toEqual([]);
