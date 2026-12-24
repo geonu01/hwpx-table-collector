@@ -27,7 +27,9 @@ function text(value: string, more: Partial<CellObject> = {}): CellInput {
 const number = (value: number, more: Partial<CellObject> = {}) =>
   ({ value, type: Number, format: "#,##0", alignVertical: "top", ...more }) as CellObject;
 
-const head = (labels: string[]): SheetRow => labels.map((label) => ({ value: label, type: String, ...HEAD }) as CellObject);
+/** 제목 줄. numeric에 적은 열은 아래 숫자와 같이 오른쪽에 맞춘다. */
+const head = (labels: string[], numeric: number[] = []): SheetRow =>
+  labels.map((label, i) => ({ value: label, type: String, align: numeric.includes(i) ? "right" : "left", ...HEAD }) as CellObject);
 
 function columnLetter(index: number): string {
   let letters = "";
@@ -68,7 +70,7 @@ function collectedSheet({ columns, rows, issues, documents }: Collection): Sheet
   });
   return {
     sheet: SHEETS.collected,
-    data: [head(["원본 문서", "줄", ...columns.map((c) => c.label), "확인할 점"]), ...body],
+    data: [head(["원본 문서", "줄", ...columns.map((c) => c.label), "확인할 점"], [1, ...columns.flatMap((c, i) => (c.kind === "text" ? [] : [i + LEADING]))]), ...body],
     columns: [{ width: 18 }, { width: 6 }, ...columns.map((c) => ({ width: c.kind === "text" ? 18 : 14 })), { width: 44 }],
     stickyRowsCount: 1,
     orientation: "landscape",
@@ -98,7 +100,7 @@ function issueSheet({ issues, documents, columns, rows }: Collection): Sheet<Fil
   );
   return {
     sheet: SHEETS.issues,
-    data: [head(["번호", "원본 문서", "줄", "열", "확인할 곳", "설명", "바로 가기"]), ...body],
+    data: [head(["번호", "원본 문서", "줄", "열", "확인할 곳", "설명", "바로 가기"], [0, 2]), ...body],
     columns: [{ width: 6 }, { width: 18 }, { width: 6 }, { width: 14 }, { width: 38 }, { width: 66 }, { width: 10 }],
     stickyRowsCount: 1,
     orientation: "landscape",
@@ -109,7 +111,7 @@ function originalSheet({ columns, rows, documents }: Collection): Sheet<FileCont
   return {
     sheet: SHEETS.original,
     data: [
-      head(["원본 문서", "줄", ...columns.map((c) => c.label)]),
+      head(["원본 문서", "줄", ...columns.map((c) => c.label)], [1]),
       ...rows.map((row): SheetRow => [text(documents[row.document]!.label), number(row.line), ...row.values.map((v) => text(v?.text ?? ""))]),
     ],
     columns: [{ width: 18 }, { width: 6 }, ...columns.map(() => ({ width: 18 }))],
@@ -156,7 +158,7 @@ function documentSheet({ columns, rows, documents, totals, issues }: Collection)
   ];
   return {
     sheet: SHEETS.documents,
-    data: [head(["원본 문서", "파일 이름", "결과", "모은 줄", ...totals.map((t) => `${columns[t.column]!.label} 합계`), "맞춘 것 / 읽지 못한 이유"]), ...body, sumRow],
+    data: [head(["원본 문서", "파일 이름", "결과", "모은 줄", ...totals.map((t) => `${columns[t.column]!.label} 합계`), "맞춘 것 / 읽지 못한 이유"], [3, ...totals.map((_, i) => i + 4)]), ...body, sumRow],
     columns: [{ width: 18 }, { width: 34 }, { width: 16 }, { width: 10 }, ...totals.map(() => ({ width: 16 })), { width: 60 }],
     stickyRowsCount: 1,
     orientation: "landscape",

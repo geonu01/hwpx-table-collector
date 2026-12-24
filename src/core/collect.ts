@@ -121,7 +121,7 @@ const COUNT_NAME = /(수량|인원|개수|건수|매수|부수)$/;
 const KEY_NAME = /(신청|접수|관리|주문|요청|등록|문서|계약|발주|구매|신고|청구)번호$/;
 const LINE_NUMBER_NAME = /^(연번|순번|번호|no\.?)$/i;
 const OPTIONAL_NAME = /(비고|참고|메모|기타|특이사항)$/;
-const TOTAL_LABEL = /^(합계|총합계|총계|계|소계|누계)(?:[:：]?(.*))$/;
+const TOTAL_LABEL = /^(합계|총합계|총계|계|소계|누계)$/;
 
 const compact = (text: string) => text.replace(/\s+/g, "");
 
@@ -194,23 +194,30 @@ function layOut(document: number, table: SourceTable): Layout {
   return { document, table, grid, headings, bodyStart };
 }
 
+/** 한 문서가 기준 표를 고르는 데 보탤 수 있는 최대 몫(글자가 든 칸 수) */
+const VOTE_LIMIT = 20;
+
 /**
- * 여러 문서에 가장 많이 나온 열 구성을 기준 표로 삼는다.
- * 같으면 자료가 많은 표를 고른다. 결재란처럼 문서마다 똑같은 작은 표에 끌려가지 않기 위해서다.
+ * 가장 여러 문서에 걸쳐 자료가 많이 든 모양을 기준 표로 삼는다.
+ * 문서 수만 보면 모든 문서에 있는 결재란이 뽑히고, 칸 수만 보면 한 문서에만 있는 큰 표가 뽑힌다.
+ * 그래서 문서마다 몫을 정해 두고 더한다. 몫이 같으면 똑같은 열을 쓰는 문서가 많은 쪽을 고른다.
  */
 function chooseBase(layouts: Layout[]): Layout | null {
+  const filled = new Map(layouts.map((l) => [l, l.table.cells.filter((c) => c.y >= l.bodyStart && c.text).length]));
   const signature = (l: Layout) => l.headings.map((h) => h.key).sort().join("|");
-  const seen = new Map<string, { documents: Set<number>; cells: number; first: Layout }>();
-  for (const l of layouts) {
-    const entry = seen.get(signature(l)) ?? { documents: new Set(), cells: 0, first: l };
-    entry.documents.add(l.document);
-    entry.cells += Math.max(0, l.table.height - l.bodyStart) * l.table.width;
-    seen.set(signature(l), entry);
+  const same = new Map<string, Layout[]>();
+  for (const l of layouts) same.set(signature(l), [...(same.get(signature(l)) ?? []), l]);
+
+  let best: { layout: Layout; score: number; same: number } | null = null;
+  for (const group of same.values()) {
+    const layout = group[0]!;
+    const votes = new Map<number, number>();
+    for (const l of layouts) if (looksLike(l, layout)) votes.set(l.document, (votes.get(l.document) ?? 0) + filled.get(l)!);
+    const score = [...votes.values()].reduce((sum, v) => sum + Math.min(v, VOTE_LIMIT), 0);
+    const count = new Set(group.map((l) => l.document)).size;
+    if (score > 0 && (!best || score > best.score || (score === best.score && count > best.same))) best = { layout, score, same: count };
   }
-  const ranked = [...seen.values()]
-    .filter((e) => e.cells > 0)
-    .sort((a, b) => b.documents.size - a.documents.size || b.cells - a.cells);
-  return ranked[0]?.first ?? null;
+  return best?.layout ?? null;
 }
 
 const looksLike = (layout: Layout, base: Layout) => {
@@ -264,7 +271,11 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
       return;
     }
     const mine = chosen.filter((l) => l.document === d);
-    if (mine.length === 0) {
+    const removed = mine.length === 0 && layouts.some((l) => l.document === d && suggested(l));
+    if (removed) {
+      documents[d]!.status = "skipped";
+      documents[d]!.notes.push("고르지 않아 모으지 않았습니다");
+    } else if (mine.length === 0) {
       documents[d]!.status = "skipped";
       const first = source.tables[0];
       report(
@@ -331,7 +342,10 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
       report("content", "표의 칸 위치 정보가 어긋나 있습니다", "보이는 순서대로 읽었습니다. 원본과 줄·열이 맞는지 확인하세요.", [place(null, null)]);
 
     const reading = headings.map(() => ({ sum: 0n, unread: 0 }));
-    const stated: { y: number; label: string }[] = [];
+    /** 합계 줄마다, 그 줄까지의 합과 바로 앞 합계 줄 다음부터의 합 */
+    const stated: { y: number; before: bigint[]; since: bigint[] }[] = [];
+    let lastTotal = headings.map(() => 0n);
+    let subtotals = 0;
     const converted = new Set<Unit>();
     const spread = new Set<string>();
     let bareNumbers = 0;
@@ -346,16 +360,20 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
         continue;
       }
       const first = filled[0]!.cell!;
-      const total = TOTAL_LABEL.exec(compact(first.text));
-      const wide = first.w === table.width && table.width > 2;
-      if (total && (!total[2] || wide)) {
-        // 합계 줄까지 모으면 금액이 두 번 더해진다. 소계는 빼기만 하고 합계는 줄의 합과 대조한다.
-        if (total[1] !== "소계" && !wide) stated.push({ y, label: total[1]! });
-        else asides += 1;
+      // 표를 가로지르는 안내 글, 쪽이 바뀌며 되풀이된 머리글
+      const isAside = first.w === table.width && table.width > 2;
+      const isHeading = filled.length > 1 && filled.every(({ cell, x }) => compact(removeUnit(cell!.text)) === headings[x]!.key);
+      if (isAside || isHeading) {
+        asides += 1;
         continue;
       }
-      if (wide) {
-        asides += 1;
+      // 합계 줄까지 모으면 금액이 두 번 더해진다. 첫 칸이 '합계'인 줄은 줄의 합과 대조하고, 그 밖의 소계는 빼기만 한다.
+      const label = filled.find(({ cell, x }) => mine[x]!.kind === "text" && TOTAL_LABEL.test(compact(cell!.text)))?.cell;
+      if (label) {
+        const sums = reading.map((r) => r.sum);
+        if (label === first && compact(label.text) !== "소계") stated.push({ y, before: sums, since: sums.map((sum, x) => sum - lastTotal[x]!) });
+        else subtotals += 1;
+        lastTotal = sums;
         continue;
       }
 
@@ -446,12 +464,13 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     if (converted.size > 0) doc.notes.push(`${[...converted].map((u) => `'${u}'`).join(", ")} 표기를 원으로 바꿨습니다`);
     if (spread.size > 0) doc.notes.push(`세로로 합친 ${quote([...spread])} 칸을 줄마다 채웠습니다`);
     if (blanks > 0) doc.notes.push(`빈 줄 ${blanks}개는 뺐습니다`);
-    if (asides > 0) doc.notes.push(`표 안의 안내 글이나 소계 ${asides}줄은 뺐습니다`);
+    if (subtotals > 0) doc.notes.push(`소계 ${subtotals}줄은 뺐습니다`);
+    if (asides > 0) doc.notes.push(`표 안의 안내 글이나 되풀이된 머리글 ${asides}줄은 뺐습니다`);
 
     function checkStatedTotals(): void {
-      for (const { y } of stated) {
-        let compared = 0;
-        let wrong = 0;
+      let compared = 0;
+      let wrong = 0;
+      for (const { y, before, since } of stated)
         headings.forEach((_, x) => {
           const cell = grid[y]![x];
           const column = mine[x]!;
@@ -460,19 +479,20 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
           // 읽지 못한 칸이 있으면 맞는지 틀리는지 말할 수 없다. 그 칸은 따로 알린다.
           if (written === null || reading[x]!.unread > 0) return;
           compared += 1;
-          if (BigInt(written) === reading[x]!.sum) return;
+          // 합계는 표 끝에도, 맨 위에도, 묶음마다도 적힌다. 어느 쪽으로든 맞으면 맞는 합계로 본다.
+          const sum = reading[x]!.sum;
+          if ([sum, before[x], since[x]].includes(BigInt(written))) return;
           wrong += 1;
           const show = column.kind === "money" ? formatWon : formatNumber;
           report(
             "total",
             "문서에 적힌 합계가 맞지 않습니다",
-            `${column.label} 합계가 문서에는 ${show(written)}, 줄을 모두 더하면 ${show(reading[x]!.sum)}입니다.`,
-            [{ ...place(y, x), row: null }],
+            `${column.label} 합계가 문서에는 ${show(written)}, 줄을 모두 더하면 ${show(sum)}입니다.`,
+            [place(y, x)],
           );
         });
-        if (compared > 0 && wrong === 0) doc.notes.push("합계 줄은 빼고, 적힌 합계가 맞는지 확인했습니다");
-        else if (wrong === 0) doc.notes.push("합계 줄은 뺐습니다. 읽지 못한 값이 있어 합계는 대조하지 못했습니다");
-      }
+      if (stated.length === 0 || wrong > 0) return;
+      doc.notes.push(compared > 0 ? "합계 줄은 빼고, 적힌 합계가 맞는지 확인했습니다" : "합계 줄은 뺐습니다. 대조할 값이 없거나 읽지 못한 값이 있어 합계는 확인하지 못했습니다");
     }
   }
 

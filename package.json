@@ -18,8 +18,10 @@
     "preview": "vite preview --base /hwpx-table-collector/ --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir tests",
-    "test:e2e": "playwright test",
-    "samples": "node scripts/samples.ts"
+    "test:e2e": "playwright test --project=desktop --project=phone",
+    "samples": "node scripts/samples.ts",
+    "test:e2e:all": "playwright test",
+    "screenshots": "node scripts/screenshots.ts"
   },
   "dependencies": {
     "fast-xml-parser": "5.12.2",

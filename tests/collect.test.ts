@@ -150,6 +150,78 @@ describe("숫자와 합계", () => {
   });
 });
 
+describe("모을 표 고르기", () => {
+  const approval = { rows: [["담당", "팀장", "부서장"], ["가나다", "라마바", "사아자"]] };
+  /** 문서마다 결재란과 자료 표가 함께 있는 상황 */
+  const withApproval = async (tables: Parameters<typeof documentsOf>) => {
+    const [stamp] = await documentsOf(approval);
+    const docs = await documentsOf(...tables);
+    return docs.map((d) => ({ ...d, tables: [stamp!.tables[0]!, { ...d.tables[0]!, no: 2 }] }));
+  };
+
+  test("이름까지 적힌 결재란이 모든 문서에 있어도 자료 표를 고른다", async () => {
+    const c = collect(
+      await withApproval([
+        { rows: [HEAD, ["1", "가", "100"], ["2", "나", "100"]] },
+        { rows: [[...HEAD, "비고"], ["3", "다", "100", ""], ["4", "라", "100", ""]] },
+        { rows: [["품명", "금액"], ["마", "100"], ["바", "100"]] },
+      ]),
+    );
+    expect(c.rows).toHaveLength(6);
+    expect(c.columns.map((x) => x.label)).toEqual(["신청번호", "품명", "금액", "비고"]);
+  });
+
+  test("한 문서에만 있는 큰 표에 끌려가지 않는다", async () => {
+    const big = { rows: [["날짜", "온도", "습도"], ...Array.from({ length: 200 }, (_, i) => [`${i}일`, "20", "40"])] };
+    const small = (n: number) => ({ rows: [HEAD, [`${n}`, "가", "100"], [`${n + 1}`, "나", "100"]] });
+    const c = collect(await documentsOf(big, small(1), small(3), small(5), small(7)));
+    expect(c.rows).toHaveLength(8);
+    expect(c.documents[0]!.status).toBe("skipped");
+  });
+
+  test("사용자가 직접 뺀 표는 모양이 다르다고 알리지 않는다", async () => {
+    const docs = await documentsOf({ rows: [HEAD, ["1", "가", "100"]] }, { rows: [HEAD, ["2", "나", "100"]] });
+    const c = collect(docs, { tables: { "0:1": false } });
+    expect(c.documents[0]).toMatchObject({ status: "skipped", notes: ["고르지 않아 모으지 않았습니다"] });
+    expect(c.issues).toEqual([]);
+  });
+});
+
+describe("합계가 여러 번 나오는 표", () => {
+  test("둘째 칸에 적힌 소계도 자료로 세지 않는다", async () => {
+    const c = collect(
+      await documentsOf({
+        rows: [
+          ["부서", "품명", "금액"],
+          [{ text: "총무", h: 3 }, "가", "100"],
+          [{ text: "나", x: 1 }, "200"],
+          [{ text: "소계", x: 1 }, "300"],
+          ["영업", "다", "400"],
+          [{ text: "합계", w: 2 }, { text: "700", x: 2 }],
+        ],
+      }),
+    );
+    expect(total(c)).toEqual([700n]);
+    expect(c.issues).toEqual([]);
+  });
+
+  test("합계가 맨 위에 있거나 묶음마다 있어도 맞는 합계로 본다", async () => {
+    const top = await documentsOf({ rows: [["부서", "품명", "금액"], ["계", "", "300"], ["총무", "가", "100"], ["영업", "나", "200"]] });
+    const each = await documentsOf({ rows: [["부서", "품명", "금액"], ["총무", "가", "100"], ["계", "", "100"], ["영업", "나", "200"], ["계", "", "200"], ["합계", "", "300"]] });
+    for (const docs of [top, each]) {
+      const c = collect(docs);
+      expect(total(c)).toEqual([300n]);
+      expect(c.issues).toEqual([]);
+    }
+  });
+
+  test("쪽이 바뀌며 되풀이된 머리글은 자료로 세지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD, ["1", "가", "100"], HEAD, ["2", "나", "200"]] }));
+    expect(c.rows).toHaveLength(2);
+    expect(c.issues).toEqual([]);
+  });
+});
+
 describe("겹치는 줄", () => {
   test("번호 열이 없으면 줄 전체가 같을 때만 알린다", async () => {
     const rows = [["품명", "규격", "금액"], ["가", "대", "100"], ["나", "소", "200"]];

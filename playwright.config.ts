@@ -17,6 +17,8 @@ export default defineConfig({
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
     { name: "phone", use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, testMatch: /screens/ },
+    { name: "firefox", use: { browserName: "firefox", viewport: { width: 1440, height: 900 } } },
+    { name: "webkit", use: { browserName: "webkit", viewport: { width: 1440, height: 900 } } },
   ],
   webServer: { command: "npm run preview", url: `http://localhost:${PORT}/hwpx-table-collector/`, reuseExistingServer: !process.env.CI },
 });
