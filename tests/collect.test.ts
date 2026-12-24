@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { collect, shortNames, type Collection, type SourceDocument } from "../src/core/collect.ts";
 import { readFiles } from "../src/core/read-files.ts";
 import { sampleFiles } from "../src/samples/documents.ts";
-import { documentsOf, file } from "./helpers.ts";
+import { documentsOf, file, hwpx, inParagraph, simpleTable, t } from "./helpers.ts";
 
 const HEAD = ["신청번호", "품명", "금액"];
 const kinds = (c: Collection) => c.issues.map((i) => i.kind);
@@ -124,6 +124,22 @@ describe("숫자와 합계", () => {
     expect(kinds(c)).toEqual(["unit"]);
   });
 
+  test.each(["단위 : 천원", "※ 단위: 천원", "단위 천원", "(금액단위: 천원, 부가세 별도)"])("괄호가 없거나 다른 말이 섞인 '%s'도 지나치지 않는다", async (before) => {
+    const c = collect(await documentsOf({ before, rows: [HEAD, ["1", "가", "150"], ["2", "나", "270"]] }));
+    expect(total(c)).toEqual([420_000n]);
+    expect(kinds(c)).toEqual(["unit"]);
+  });
+
+  test("단위와 표 사이에 제목이 끼거나, 단위가 표 안의 제목 줄에 있어도 찾는다", async () => {
+    const rows = [HEAD, ["1", "가", "150"], ["2", "나", "270"]];
+    const apart = hwpx(`<hp:p>${t("(단위: 천원)")}</hp:p><hp:p>${t("1. 신청 내역")}</hp:p>${inParagraph(simpleTable(rows))}`);
+    const inside = hwpx(inParagraph(simpleTable([[{ text: "신청 내역 (단위: 천원)", w: 3 }], ...rows])));
+    for (const bytes of [apart, inside]) {
+      const c = collect(await readFiles([file("a.hwpx", bytes)]));
+      expect([total(c), kinds(c)]).toEqual([[420_000n], ["unit"]]);
+    }
+  });
+
   test("원으로 바꿀 수 없는 단위는 곱하지 않고 알린다", async () => {
     const c = collect(await documentsOf({ before: "(단위: 천)", rows: [HEAD, ["1", "가", "150"], ["2", "나", "250"]] }));
     expect(total(c)).toEqual([400n]);
@@ -153,7 +169,7 @@ describe("숫자와 합계", () => {
     );
     expect(c.rows.map((r) => r.values.map((v) => v?.text))).toEqual([["1", "가", "100"], ["2", "계산기", "200"]]);
     expect(c.issues).toEqual([]);
-    expect(c.documents[0]!.notes).toContain("합계 줄은 빼고, 적힌 합계가 맞는지 확인했습니다");
+    expect(c.documents[0]!.notes).toContain("'소 계', '합 계' 줄은 합계로 보고 뺐습니다. 적힌 값과 줄의 합이 같습니다");
   });
 
   test("읽지 못한 금액이 있으면 적힌 합계가 틀렸다고 말하지 않는다", async () => {
@@ -195,6 +211,23 @@ describe("모을 표 고르기", () => {
     const c = collect(await documentsOf({ rows: [["", "", ""], ["가", "나", "다"], ["라", "마", "바"]] }, { rows: [["", "", ""], ["1", "2", "3"]] }));
     expect(c.documents.map((d) => d.status)).toEqual(["ok", "skipped"]);
     expect(c.rows).toHaveLength(2);
+  });
+
+  test("항목과 값이 좌우로 놓인 양식이면 그렇다고 알린다", async () => {
+    const form = (name: string) => ({ rows: [["성명", name, "연락처", "내선 12"], ["소속", "총무팀", "신청일", "1월 4일"], ["사유", { text: "교육 참가", w: 3 }]] });
+    for (const docs of [await documentsOf(form("가나다")), await documentsOf(form("가나다"), form("라마바"), { rows: [HEAD, ["1", "가", "100"], ["2", "나", "250"]] })]) {
+      const c = collect(docs);
+      const forms = c.issues.filter((i) => i.title === "항목과 값이 좌우로 놓인 양식입니다");
+      expect(forms).toHaveLength(docs.length === 1 ? 1 : 2);
+      expect(c.issues.filter((i) => i.kind === "columns")).toEqual([]);
+      expect(c.documents[0]!.status).toBe("skipped");
+    }
+  });
+
+  test("항목 이름이 열 제목인 명단은 그대로 모은다", async () => {
+    const c = collect(await documentsOf({ rows: [["성명", "소속", "연락처"], ["가나다", "총무팀", "내선 1"], ["라마바", "영업팀", "내선 2"], ["사아자", "부서", "내선 3"]] }));
+    expect(c.rows).toHaveLength(3);
+    expect(c.issues).toEqual([]);
   });
 
   test("머리글만 있는 표는 자료가 없다고 알린다", async () => {
@@ -255,7 +288,7 @@ describe("겹치는 줄", () => {
 
   test("한 문서에서 번호 하나에 여러 줄이 달린 것은 겹침이 아니다", async () => {
     const c = collect(
-      await documentsOf({ rows: [HEAD, [{ text: "N-1", h: 2 }, "가", "100"], [{ text: "나", x: 1 }, "200"], ["N-2", "다", "300"], ["N-2", "라", "400"]] }),
+      await documentsOf({ rows: [HEAD, [{ text: "N-1", h: 2 }, "가", "100"], [{ text: "나", x: 1 }, "250"], ["N-2", "다", "300"], ["N-2", "라", "400"]] }),
     );
     expect(c.issues).toEqual([]);
   });

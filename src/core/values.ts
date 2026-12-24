@@ -1,14 +1,16 @@
 // 표에 적힌 글자를 숫자로 읽는다. 뜻이 하나로 정해지는 모양만 받고, 나머지는 사람에게 넘긴다.
 
-export type Unit = "원" | "천원" | "만원" | "백만원" | "억원";
-
-const UNIT_WON: Record<Unit, bigint> = {
+const SCALE_WON = {
   원: 1n,
   천원: 1_000n,
   만원: 10_000n,
+  십만원: 100_000n,
   백만원: 1_000_000n,
+  천만원: 10_000_000n,
   억원: 100_000_000n,
+  십억원: 1_000_000_000n,
 };
+export type Unit = keyof typeof SCALE_WON;
 
 /** 엑셀은 숫자를 15자리까지만 정확히 담는다. */
 const MAX = 999_999_999_999_999n;
@@ -30,7 +32,7 @@ export function parseWon(text: string, unit: Unit = "원"): number | null {
   if (!match) return null;
   const [, sign, digits, scale, won] = match;
   const own = scale ? (`${scale}원` as Unit) : won ? "원" : unit;
-  return toNumber(sign, digits!, UNIT_WON[own]);
+  return toNumber(sign, digits!, SCALE_WON[own]);
 }
 
 export function parseCount(text: string): number | null {
@@ -44,19 +46,30 @@ function toNumber(sign: string | undefined, digits: string, scale: bigint): numb
   return Number(sign ? -value : value);
 }
 
-/** 괄호 안에 단위만 적은 글: '(천원)', '(단위: 만원)', '[단위 : 원]' */
-const UNIT_NOTE = /[(（[]\s*(?:단위\s*[:：]?\s*)?(원|천원|만원|백만원|억원)\s*[)）\]]/;
+const UNIT_WORD = String.raw`(?<![가-힣\d,])(십만|백만|천만|십억|천|만|억)?\s*원(?![가-힣])`;
+/** '(천원)'처럼 괄호 안에 단위만 적은 글 */
+const BARE_NOTE = new RegExp(String.raw`[(（[]\s*${UNIT_WORD}\s*[)）\]]`);
+/** '(단위: 천원)', '단위 : 천원', '[금액단위 천원, 명]'. 괄호가 없으면 그 줄 끝까지 본다. */
+const UNIT_NOTE = /[(（[]?\s*(?<![가-힣])(?:금액\s*)?단위\s*[:：]?\s*([^)）\]\n]{1,24})[)）\]]?/;
 
+/** 글에 적힌 금액 단위. 서로 다른 단위가 함께 적혀 있으면 정할 수 없다. */
 export function findUnit(text: string): Unit | null {
-  return (UNIT_NOTE.exec(text)?.[1] as Unit | undefined) ?? null;
+  const bare = BARE_NOTE.exec(text);
+  if (bare) return `${bare[1] ?? ""}원` as Unit;
+  const note = UNIT_NOTE.exec(text)?.[1];
+  if (!note) return null;
+  const units = new Set([...note.matchAll(new RegExp(UNIT_WORD, "g"))].map((m) => `${m[1] ?? ""}원` as Unit));
+  return units.size === 1 ? [...units][0]! : null;
 }
 
-/** '(단위: 천)', '(단위: 원, 명)'처럼 원으로 바꿀 수 없는 단위 안내 */
+/** '단위: 천', '(단위: 천원, 만원)', '(단위: 달러)'처럼 금액의 크기를 바꾸지만 원으로 바꿀 수 없는 단위 안내 */
 export function findUnknownUnit(text: string): string | null {
-  return findUnit(text) ? null : (/[(（[]\s*단위\s*[:：]?[^)）\]]{1,20}[)）\]]/.exec(text)?.[0] ?? null);
+  const note = UNIT_NOTE.exec(text);
+  if (!note || findUnit(text)) return null;
+  return /[십백천만억]|달러|불|엔|위안|유로|usd|[$€¥]/i.test(note[1]!) ? note[0].trim() : null;
 }
 
-export const removeUnit = (text: string) => text.replace(UNIT_NOTE, "");
+export const removeUnit = (text: string) => text.replace(BARE_NOTE, "").replace(UNIT_NOTE, "");
 
 export const formatNumber = (value: number | bigint) => value.toLocaleString("ko-KR");
 export const formatWon = (value: number | bigint) => `${formatNumber(value)}원`;

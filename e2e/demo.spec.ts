@@ -26,7 +26,7 @@ test("한 번 눌러 모은 표와 확인할 곳을 보고 엑셀을 받는다",
   expect(name).toMatch(/^모은표_\d{4}-\d{2}-\d{2}\.xlsx$/);
   expect(sheets.map((s) => s.sheet)).toEqual(["모은 표", "확인할 곳", "원문", "문서별 결과"]);
   const onScreen = await page.locator(".data tbody tr").evaluateAll((rows) => rows.map((r) => r.querySelector("td:nth-of-type(3)")!.textContent));
-  expect(sheets[0]!.data.slice(1).map((row) => row[4])).toEqual(onScreen);
+  expect(sheets[0]!.data.slice(1).map((row) => row[5])).toEqual(onScreen);
 });
 
 test("확인할 곳을 고르면 원본과 모은 표의 같은 자리를 짚는다", async ({ page }) => {
@@ -101,9 +101,40 @@ test("키보드만으로 처음부터 엑셀까지 쓴다", async ({ page }) => 
   const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
   expect(download.suggestedFilename()).toContain("모은표");
   // Firefox는 스크롤되는 영역에도 초점을 준다. 번호로 시작하는 글이 목록의 단추다.
-  await focusByTab(/^4문서에 적힌 합계가 맞지 않습니다/);
+  await focusByTab(/^4적힌 합계가 줄의 합과 다릅니다/);
   await page.keyboard.press("Space");
   await expect(page.locator(".issue[data-open=true]")).toContainText("662,000원");
+});
+
+test("합계인지 애매한 줄은 그 자리에서 정하고, 정한 대로 합계와 엑셀이 바뀐다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const rows = [["품명", "수량", "금액"], ["책상", "2", "1,000,000"], ["의자", "4", "500,000"], [{ text: "결제하실 금액", w: 2 }, { text: "1,500,000", x: 2 }]];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "견적.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
+
+  const figure = page.locator(".figure");
+  const issue = page.locator(".issue[data-open=true]");
+  await expect(figure).toContainText("1,500,000원");
+  await expect(figure).toContainText("합계인지 확인할 줄 1개");
+  await expect(issue).toContainText("'결제하실 금액' 줄을 합계로 보고 뺐습니다");
+  await expect(issue.getByRole("button", { name: "합계로 보고 빼기" })).toHaveAttribute("aria-pressed", "true");
+
+  await issue.getByRole("button", { name: "자료로 넣기" }).click();
+  await expect(figure).toContainText("3,000,000원");
+  await expect(figure).not.toContainText("확인할 줄");
+  await expect(issue).toContainText("직접 정했습니다");
+  await issue.getByRole("button", { name: "합계로 보고 빼기" }).click();
+  await expect(figure).toContainText("1,500,000원");
+  const { sheets } = await downloadExcel(page);
+  expect(sheets[0]!.data).toHaveLength(3);
+  expect(sheets[1]!.data).toHaveLength(1);
+});
+
+test("찾은 곳이 없어도 그대로 써도 된다고 말하지 않는다", async ({ page }) => {
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "총무팀.hwpx", mimeType: "application/zip", buffer: readFileSync("samples/비품신청서_총무팀.hwpx") });
+  await expect(page.locator(".issues")).toContainText("원본과 견줘 보세요");
+  await expect(page.locator("body")).not.toContainText("그대로 쓰면");
 });
 
 test("큰 표도 나눠 그리고, 짚은 곳까지 바로 간다", async ({ page }) => {

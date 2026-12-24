@@ -74,6 +74,9 @@ export function App() {
         <a className="quiet-link" href={SOURCE_URL}>
           소스 코드
         </a>
+        <a className="button button-small contact" href={PROFILE_URL}>
+          작업 문의
+        </a>
       </header>
 
       <main>
@@ -92,7 +95,6 @@ export function App() {
       <footer className="footer">
         <p>개인 프로젝트이며 AI 도구를 활용해 만들었습니다. 예시 문서는 모두 지어낸 자료입니다.</p>
         <p>
-          비슷한 일을 맡기려면 <a href={PROFILE_URL}>github.com/geonu01</a>
           <a href="./licenses.txt">오픈소스 라이선스</a>
         </p>
       </footer>

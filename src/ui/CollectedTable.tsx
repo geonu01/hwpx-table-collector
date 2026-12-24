@@ -28,10 +28,10 @@ export function CollectedTable({ collection, sources, selectedIssue, onlyDocumen
 
   const flags = useMemo(() => {
     const map = new Map<string, Issue>();
-    for (const issue of issues) for (const p of issue.places) if (p.row !== null && !map.has(`${p.row}:${p.column}`)) map.set(`${p.row}:${p.column}`, issue);
+    for (const issue of issues.filter((i) => !i.settled)) for (const p of issue.places) if (p.row !== null && !map.has(`${p.row}:${p.column}`)) map.set(`${p.row}:${p.column}`, issue);
     return map;
   }, [issues]);
-  const flaggedRows = useMemo(() => new Set(issues.flatMap((i) => i.places.map((p) => p.row)).filter((r) => r !== null)), [issues]);
+  const flaggedRows = useMemo(() => new Set(issues.filter((i) => !i.settled).flatMap((i) => i.places.map((p) => p.row)).filter((r) => r !== null)), [issues]);
 
   const selectedRow = selectedIssue === null ? null : (issues[selectedIssue]?.places.find((p) => p.row !== null)?.row ?? null);
   const visible = rows.map((row, r) => ({ row, r })).filter(({ row, r }) => (onlyDocument === null || row.document === onlyDocument) && (!onlyFlagged || flaggedRows.has(r)));

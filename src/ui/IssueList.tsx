@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { Collection, Issue, Place, SourceDocument } from "../core/collect.ts";
 import { issueNumber, placeLabel } from "./format.ts";
-import { NextIcon, PreviousIcon } from "./icons.tsx";
+import type { Role } from "../core/total-rows.ts";
+import { CheckIcon, NextIcon, PreviousIcon } from "./icons.tsx";
 import { SourceTableView } from "./SourceTableView.tsx";
 
 interface Props {
@@ -9,9 +10,15 @@ interface Props {
   sources: SourceDocument[];
   selected: number | null;
   onSelect: (id: number) => void;
+  onDecide: (rows: string[], role: Role) => void;
 }
 
-export function IssueList({ collection, sources, selected, onSelect }: Props) {
+const ROLES: [Role, string][] = [
+  ["data", "자료로 넣기"],
+  ["total", "합계로 보고 빼기"],
+];
+
+export function IssueList({ collection, sources, selected, onSelect, onDecide }: Props) {
   const { issues } = collection;
   const list = useRef<HTMLOListElement>(null);
 
@@ -26,7 +33,7 @@ export function IssueList({ collection, sources, selected, onSelect }: Props) {
     <section className="panel issues" aria-labelledby="issues-title">
       <div className="panel-head">
         <h2 id="issues-title" className="panel-title">
-          확인할 곳 <span className="count">{issues.length}</span>
+          확인할 곳 <span className="count">{issues.filter((i) => !i.settled).length}</span>
         </h2>
         {issues.length > 1 && (
           <div className="stepper">
@@ -40,19 +47,34 @@ export function IssueList({ collection, sources, selected, onSelect }: Props) {
         )}
       </div>
       {issues.length === 0 ? (
-        <p className="empty">사람이 다시 볼 곳을 찾지 못했습니다. 엑셀로 받아 그대로 쓰면 됩니다.</p>
+        <p className="empty">정해 둔 규칙으로 찾은 곳은 없습니다. 규칙에 없는 잘못은 찾지 못하니, 쓰기 전에 줄 수와 합계를 원본과 견줘 보세요.</p>
       ) : (
         <ol ref={list} className="issue-list">
           {issues.map((issue) => (
-            <li key={issue.id} className="issue" data-open={issue.id === selected}>
+            <li key={issue.id} className="issue" data-open={issue.id === selected} data-settled={issue.settled}>
               <button type="button" className="issue-head" aria-expanded={issue.id === selected} onClick={() => onSelect(issue.id)}>
-                <span className="issue-number">{issueNumber(issue)}</span>
+                {issue.settled ? (
+                  <span className="issue-settled">
+                    <CheckIcon />
+                  </span>
+                ) : (
+                  <span className="issue-number">{issueNumber(issue)}</span>
+                )}
                 <span className="issue-title">{issue.title}</span>
                 <span className="issue-place">{issue.places.map((p) => placeLabel(collection, p)).join(", ")}</span>
               </button>
               {issue.id === selected && (
                 <div className="issue-body">
                   <p>{issue.detail}</p>
+                  {issue.decision && (
+                    <div className="decision" role="group" aria-label={issue.places.length > 1 ? "이 줄들을 어떻게 할까요" : "이 줄을 어떻게 할까요"}>
+                      {ROLES.map(([role, label]) => (
+                        <button key={role} type="button" aria-pressed={issue.decision!.role === role} onClick={() => onDecide(issue.decision!.rows, role)}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {issue.places.map((place, i) => (
                     <SourceFigure key={i} issue={issue} place={place} collection={collection} sources={sources} />
                   ))}

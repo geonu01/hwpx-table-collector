@@ -364,6 +364,11 @@ h1:focus {
   text-decoration-color: var(--line-strong);
   text-underline-offset: 4px;
 }
+.contact {
+  padding: 0 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
 .quiet-link {
   color: var(--text-2);
   font-size: 14px;
@@ -755,9 +760,6 @@ h1:focus {
   height: 18px;
   color: var(--text-3);
 }
-.status-ok {
-  color: var(--green-text);
-}
 .status-failed {
   color: var(--red);
 }
@@ -1040,6 +1042,44 @@ h1:focus {
   padding: 0 20px 20px 48px;
   color: var(--text-2);
   font-size: 15px;
+}
+.issue-settled {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.issue[data-settled="true"] .issue-title {
+  color: var(--text-2);
+  font-weight: 400;
+}
+/* 지금 어떻게 처리했는지가 눌린 단추로 보인다. */
+.decision {
+  display: inline-flex;
+  gap: 2px;
+  margin-top: 12px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--raised);
+}
+.decision button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.decision button:hover {
+  color: var(--text);
+}
+.decision button[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
 }
 .source {
   margin: 12px 0 0 -28px;

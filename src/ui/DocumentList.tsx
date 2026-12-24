@@ -9,8 +9,8 @@ interface Props {
 }
 
 const STATUS: Record<DocumentReport["status"], string> = {
-  ok: "확인할 곳 없음",
-  check: "확인할 곳 있음",
+  ok: "모음, 찾은 문제 없음",
+  check: "모음, 확인할 곳 있음",
   skipped: "모으지 않음",
   failed: "읽지 못함",
 };
@@ -54,7 +54,7 @@ export function DocumentList({ collection, selected, onSelect, onToggleTable }: 
                 <p className="file-name">{doc.name}</p>
                 {doc.notes.length > 0 && (
                   <>
-                    <h3>알아서 맞춘 것</h3>
+                    <h3>자동으로 처리한 것</h3>
                     <ul className="notes">
                       {doc.notes.map((note) => (
                         <li key={note}>{note}</li>

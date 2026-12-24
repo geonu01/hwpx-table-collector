@@ -5,7 +5,9 @@ import { formatNumber } from "../core/values.ts";
 export function placeLabel(collection: Collection, place: Place): string {
   const doc = collection.documents[place.document]!;
   if (place.row !== null) return `${doc.label} · ${collection.rows[place.row]!.line}번째 줄`;
-  if (place.y !== null) return `${doc.label} · 합계 줄`;
+  // 합계로 보고 뺀 줄은 모은 표에 없으므로 원본 표에서 세어 준다.
+  const table = doc.tables.find((t) => t.no === place.table);
+  if (place.y !== null && table) return `${doc.label} · ${place.y - table.headerRows + 1}번째 줄`;
   return place.table === null || doc.tables.length < 2 ? doc.label : `${doc.label} · 표 ${place.table}`;
 }
 

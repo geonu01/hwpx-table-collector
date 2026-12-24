@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { findUnit, parseCount, parseWon, removeUnit } from "../src/core/values.ts";
+import { findUnit, findUnknownUnit, parseCount, parseWon, removeUnit } from "../src/core/values.ts";
 
 describe("금액 읽기", () => {
   test.each([
@@ -36,6 +36,12 @@ test("수량은 숫자만 적힌 것만 읽는다", () => {
 });
 
 test("단위 안내를 찾고 이름에서 떼어 낸다", () => {
-  expect(["(단위: 천원)", "금액(만원)", "[단위 : 원]", "금액", "단위 천원"].map(findUnit)).toEqual(["천원", "만원", "원", null, null]);
+  const units: [string, string | null][] = [
+    ["(단위: 천원)", "천원"], ["금액(만원)", "만원"], ["[단위 : 원]", "원"], ["단위 : 천원", "천원"], ["단위:천 원", "천원"], ["단위 천원", "천원"], ["※ 단위: 백만원", "백만원"],
+    ["(금액단위: 천원)", "천원"], ["(단위: 천원, 명)", "천원"], ["(단위 : 십억원)", "십억원"], ["신청 내역 (단위: 만원)", "만원"],
+    ["금액", null], ["단위", null], ["(단위: 개)", null], ["(단위: 천원, 만원)", null], ["단위 사업별 예산 지원", null], ["사업단위 원가", null], ["단위당 1,000원", null], ["(원본)", null],
+  ];
+  for (const [text, unit] of units) expect([text, findUnit(text)]).toEqual([text, unit]);
+  expect(["단위: 천", "(단위: 천원, 만원)", "단위 : 달러", "(단위: 개)", "단위: 천원", "단위 사업"].map(findUnknownUnit)).toEqual(["단위: 천", "(단위: 천원, 만원)", "단위 : 달러", null, null, null]);
   expect(removeUnit("금액(단위:천원)")).toBe("금액");
 });

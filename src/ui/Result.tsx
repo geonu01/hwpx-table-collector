@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { collect, type Choices, type SourceDocument } from "../core/collect.ts";
+import type { Role } from "../core/total-rows.ts";
 import { formatNumber, formatWon } from "../core/values.ts";
 import { excelInWorker } from "../worker/client.ts";
 import { CollectedTable } from "./CollectedTable.tsx";
@@ -22,14 +23,17 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
   const collection = useMemo(() => collect(sources, choices), [sources, choices]);
   const { documents, rows, issues, totals, columns } = collection;
 
+  const open = issues.filter((i) => !i.settled);
+
   const [selected, setSelected] = useState<number | null>(0);
   const [onlyDocument, setOnlyDocument] = useState<number | null>(null);
   // 좁은 화면에서는 한 번에 하나만 보여 준다. 넓은 화면에서는 셋 다 보인다.
-  const [pane, setPane] = useState<Pane>(issues.length > 0 ? "issues" : "table");
+  const [pane, setPane] = useState<Pane>(open.length > 0 ? "issues" : "table");
   const [saving, setSaving] = useState<"idle" | "busy" | "done" | "failed">("idle");
 
   const read = documents.filter((d) => d.rows > 0).length;
   const unread = documents.length - read;
+  const undecided = open.filter((i) => i.kind === "total-row").flatMap((i) => i.places).length;
   // 금액 열이 여럿이면 '금액'이나 '합계'로 끝나는 열을 앞세운다.
   const main = totals.find((t) => /(금액|합계|총액)$/.test(columns[t.column]!.key)) ?? totals.at(-1);
 
@@ -42,6 +46,15 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
     setChoices({ ...choices, ...next });
     setSelected(null);
     setSaving("idle");
+  }
+
+  /** 합계인지 애매한 줄을 사용자가 정한다. 다시 센 뒤에도 같은 줄을 펼쳐 둔다. */
+  function decide(rowIds: string[], role: Role) {
+    const next: Choices = { ...choices, rows: { ...choices.rows, ...Object.fromEntries(rowIds.map((id) => [id, role])) } };
+    setChoices(next);
+    setSaving("idle");
+    const at = collect(sources, next).issues.findIndex((i) => i.decision?.rows.includes(rowIds[0]!));
+    setSelected(at < 0 ? null : at);
   }
 
   async function download() {
@@ -63,7 +76,8 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
           </h1>
           <p>
             {sample && "지어낸 예시 문서입니다. "}
-            {unread > 0 ? `${unread}개는 모으지 못했습니다. 이유는 '확인할 곳'에 있습니다.` : "넣은 문서를 모두 읽었습니다."}
+            {unread > 0 ? `${unread}개는 모으지 못했습니다. 이유는 '확인할 곳'에 있습니다.` : "쓰기 전에 줄 수와 합계를 원본과 견줘 보세요."}
+            {rows.length > 0 && totals.length === 0 && " 금액으로 본 열이 없어 합계를 내지 않았습니다. '열 설정'에서 고를 수 있습니다."}
           </p>
         </div>
         {main && (
@@ -71,6 +85,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
             <dt>{columns[main.column]!.label} 합계</dt>
             <dd>{formatWon(main.value)}</dd>
             {main.unread > 0 && <dd className="figure-note">읽지 못한 {main.unread}칸은 뺀 값</dd>}
+            {undecided > 0 && <dd className="figure-note">합계인지 확인할 줄 {undecided}개</dd>}
           </dl>
         )}
         <div className="summary-actions">
@@ -96,7 +111,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
       <div className="pane-switch" role="group" aria-label="보기">
         {(
           [
-            ["issues", `확인할 곳 ${issues.length}`],
+            ["issues", `확인할 곳 ${open.length}`],
             ["table", `모은 표 ${formatNumber(rows.length)}`],
             ["documents", `문서 ${documents.length}`],
           ] as const
@@ -125,7 +140,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
         onChange={change}
         choices={choices}
       />
-      <IssueList collection={collection} sources={sources} selected={selected} onSelect={selectIssue} />
+      <IssueList collection={collection} sources={sources} selected={selected} onSelect={selectIssue} onDecide={decide} />
     </div>
   );
 }

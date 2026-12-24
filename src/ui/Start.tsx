@@ -59,12 +59,12 @@ export function Start({ progress, error, onSample, onPick }: Props) {
 
         <dl className="scope">
           <div>
-            <dt>알아서 맞추는 것</dt>
+            <dt>자동으로 맞추는 것</dt>
             <dd>열 순서, 머리글 띄어쓰기, 합친 칸, 만원·천원 단위</dd>
           </div>
           <div>
             <dt>사람에게 묻는 것</dt>
-            <dd>빈 칸, 읽을 수 없는 금액, 겹치는 줄, 틀린 합계</dd>
+            <dd>빈 칸, 읽을 수 없는 금액, 겹치는 줄, 틀리거나 애매한 합계</dd>
           </div>
           <div>
             <dt>하지 않는 것</dt>

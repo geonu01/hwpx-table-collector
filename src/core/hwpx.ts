@@ -29,7 +29,7 @@ export interface SourceTable {
   cells: Cell[];
   /** 열마다의 너비. 원본을 비슷한 비율로 다시 그릴 때만 쓴다. */
   columnWidths: number[];
-  /** 표 제목이나 표 바로 앞 문단. '(단위: 천원)' 같은 안내를 찾는 데 쓴다. */
+  /** 표 제목이나 표 앞의 문단 몇 개. '(단위: 천원)' 같은 안내를 찾는 데 쓴다. */
   lead: string;
   /** 칸 위치 정보가 어긋나 추정한 곳이 있는지 */
   misaligned: boolean;
@@ -247,10 +247,13 @@ function blockText(block: Node, state: TextState): string {
 
 // ── 표 ───────────────────────────────────────────────────────────────────
 
+/** 단위 안내와 표 사이에 '1. 신청 내역' 같은 제목이 끼는 일이 많아 바로 앞 문단만 보지 않는다. */
+const LEAD_PARAGRAPHS = 3;
+
 class TableReader {
   readonly tables: SourceTable[] = [];
   private cellCount = 0;
-  private lead = "";
+  private lead: string[] = [];
 
   /** 본문을 차례로 훑으며 표를 읽는다. */
   walk(nodes: Node[], inside: number | null = null, depth = 0): void {
@@ -258,12 +261,15 @@ class TableReader {
       const tag = tagOf(node);
       if (tag === "tbl") {
         this.read(node, inside, depth);
-        this.lead = "";
+        this.lead = [];
         continue;
       }
       // 머리말·꼬리말·각주·메모는 본문이 아니다.
       if (tag === "ctrl") continue;
-      if (tag === "p") this.lead = paragraphText(node, newTextState()).trim() || this.lead;
+      if (tag === "p") {
+        const text = paragraphText(node, newTextState()).trim();
+        if (text) this.lead = [...this.lead, text].slice(-LEAD_PARAGRAPHS);
+      }
       this.walk(childrenOf(node), inside, depth);
     }
   }
@@ -280,7 +286,7 @@ class TableReader {
       height: 0,
       cells: [],
       columnWidths: [],
-      lead: caption || this.lead,
+      lead: [...this.lead, caption].filter(Boolean).join("\n"),
       misaligned: false,
     };
     this.tables.push(table);
@@ -342,7 +348,7 @@ class TableReader {
     const known = table.columnWidths.filter(Boolean);
     const average = known.reduce((sum, w) => sum + w, 0) / known.length || 1;
     table.columnWidths = Array.from({ length: table.width }, (_, x) => table.columnWidths[x] ?? average);
-    this.lead = "";
+    this.lead = [];
     this.walk(nested, table.no, depth + 1);
   }
 }
