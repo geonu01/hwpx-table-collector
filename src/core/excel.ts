@@ -4,7 +4,7 @@
 // 글자로 저장되어 합계가 그대로이기 때문이다. 그 열의 글자는 숫자 형식에 작은따옴표 표시(quotePrefix)를 함께 준다.
 import writeExcelFile, { type CellObject, type Feature, type Row as SheetRow, type Sheet } from "write-excel-file/universal-single-thread";
 import type { FileContent } from "write-excel-file/universal-single-thread";
-import type { Collection, Issue, Value } from "./collect.ts";
+import { lineOf, sumLabel, type Collection, type Issue, type Value } from "./collect.ts";
 
 export const SHEETS = { collected: "모은 표", issues: "확인할 곳", original: "원문", documents: "문서별 결과" } as const;
 
@@ -115,10 +115,11 @@ function issueSheet({ issues, documents, columns, rows }: Collection): Sheet<Fil
   const body = issues.filter((i) => !i.settled).flatMap((issue) =>
     issue.places.map((place): SheetRow => {
       const address = place.row === null ? null : cellAddress(place.row, place.column);
+      const line = lineOf({ documents, rows }, place);
       return [
         number(issue.id + 1),
         text(documents[place.document]!.label),
-        place.row === null ? null : number(rows[place.row]!.line),
+        line === null ? null : number(line),
         text(place.column === null ? "" : columns[place.column]!.label),
         text(issue.title, { wrap: true }),
         text(issue.detail, { wrap: true }),
@@ -202,7 +203,7 @@ function documentSheet({ columns, rows, documents, totals, issues }: Collection)
   ];
   return {
     sheet: SHEETS.documents,
-    data: [head(["문서 번호", "원본 문서", "파일 이름", "결과", "모은 줄", ...totals.map((t) => `${columns[t.column]!.label} 합계`), "맞춘 것 / 읽지 못한 이유"], [0, 4, ...totals.map((_, i) => i + 5)]), ...body, sumRow, leftOut],
+    data: [head(["문서 번호", "원본 문서", "파일 이름", "결과", "모은 줄", ...totals.map((t) => sumLabel(columns[t.column]!.label)), "맞춘 것 / 읽지 못한 이유"], [0, 4, ...totals.map((_, i) => i + 5)]), ...body, sumRow, leftOut],
     columns: [{ width: 10 }, { width: 24 }, { width: 34 }, { width: 20 }, { width: 10 }, ...totals.map(() => ({ width: 16 })), { width: 60 }],
     stickyRowsCount: 1,
     orientation: "landscape",

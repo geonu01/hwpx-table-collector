@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { collect, type Choices, type SourceDocument } from "../core/collect.ts";
+import { collect, sumLabel, type Choices, type SourceDocument } from "../core/collect.ts";
 import type { Role } from "../core/total-rows.ts";
 import { formatNumber, formatWon } from "../core/values.ts";
 import { excelInWorker } from "../worker/client.ts";
@@ -34,8 +34,8 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
   const read = documents.filter((d) => d.rows > 0).length;
   const unread = documents.length - read;
   const undecided = open.filter((i) => i.kind === "total-row").flatMap((i) => i.places).length;
-  // 금액 열이 여럿이면 '금액'이나 '합계'로 끝나는 열을 앞세운다.
-  const main = totals.find((t) => /(금액|합계|총액)$/.test(columns[t.column]!.key)) ?? totals.at(-1);
+  // 금액 열이 여럿이면 이름에 '금액'이나 '합계'가 든 열을 앞세운다.
+  const main = totals.find((t) => /금액|합계|총액/.test(columns[t.column]!.key)) ?? totals.at(-1);
 
   function selectIssue(id: number) {
     setSelected(id);
@@ -82,7 +82,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
         </div>
         {main && (
           <dl className="figure">
-            <dt>{columns[main.column]!.label} 합계</dt>
+            <dt>{sumLabel(columns[main.column]!.label)}</dt>
             <dd>{formatWon(main.value)}</dd>
             {main.unread > 0 && <dd className="figure-note">읽지 못한 {main.unread}칸은 뺀 값</dd>}
             {undecided > 0 && <dd className="figure-note">합계인지 확인할 줄 {undecided}개</dd>}

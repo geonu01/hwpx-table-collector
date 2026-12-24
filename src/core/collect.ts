@@ -796,6 +796,16 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
 /** 설명에 넣을 만큼만 남긴다. 전체 글자는 표와 원본에 있다. */
 const clip = (text: string, limit = 60) => (text.length > limit ? `${text.slice(0, limit)}…` : text);
 
+/** '금액 합계'. 열 이름이 이미 '합계'이면 되풀이하지 않는다. */
+export const sumLabel = (label: string) => (/(합계|총계)$/.test(label) ? label : `${label} 합계`);
+
+/** 원본 표에서 머리글 아래 몇 번째 줄인지. 합계로 보고 뺀 줄은 모은 표에 없어서 원본에서 센다. */
+export function lineOf({ documents, rows }: Pick<Collection, "documents" | "rows">, place: Place): number | null {
+  if (place.row !== null) return rows[place.row]!.line;
+  const table = documents[place.document]!.tables.find((t) => t.no === place.table);
+  return place.y === null || !table ? null : place.y - table.headerRows + 1;
+}
+
 const quote = (names: string[]) => names.map((n) => `'${n}'`).join(", ");
 
 /** 받침이 있는지. 숫자는 읽는 소리로 본다(영·일·삼·육·칠·팔). */
