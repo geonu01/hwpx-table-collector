@@ -1,7 +1,7 @@
 // 문서마다 읽은 표를 같은 열끼리 한 표로 모으고, 사람이 봐야 할 곳을 찾는다.
 // 값을 고치거나 빈 칸을 채우지 않는다. 바꿔 읽은 것은 모두 notes에, 확신할 수 없는 것은 issues에 남긴다.
 import type { Cell, SourceTable } from "./hwpx.ts";
-import { findUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
+import { findUnit, findUnknownUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
 
 export interface SourceDocument {
   name: string;
@@ -144,7 +144,7 @@ interface Heading {
   key: string;
   label: string;
   unit: Unit | null;
-  /** 머리글에 적힌 그대로 */
+  /** 머리글에 적힌 그대로. 비어 있으면 이름이 없는 열이다. */
   raw: string;
 }
 
@@ -220,11 +220,14 @@ function chooseBase(layouts: Layout[]): Layout | null {
   return best?.layout ?? null;
 }
 
-const looksLike = (layout: Layout, base: Layout) => {
-  const keys = new Set(layout.headings.map((h) => h.key));
-  const shared = base.headings.filter((h) => keys.has(h.key)).length;
-  return layout.table.height > layout.bodyStart && shared >= Math.max(1, Math.ceil(base.headings.length / 2));
-};
+function looksLike(layout: Layout, base: Layout): boolean {
+  if (layout.table.height <= layout.bodyStart) return false;
+  if (layout === base) return true;
+  // 이름이 없는 열은 자리만 같을 뿐 같은 열이라는 근거가 없다.
+  const keys = new Set(layout.headings.filter((h) => h.raw).map((h) => h.key));
+  const shared = base.headings.filter((h) => h.raw && keys.has(h.key)).length;
+  return shared >= Math.max(1, Math.ceil(base.headings.length / 2));
+}
 
 // ── 모으기 ────────────────────────────────────────────────────────────────
 
@@ -277,12 +280,14 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
       documents[d]!.notes.push("고르지 않아 모으지 않았습니다");
     } else if (mine.length === 0) {
       documents[d]!.status = "skipped";
-      const first = source.tables[0];
+      const empty = layouts.every((l) => l.document !== d || l.table.height <= l.bodyStart);
       report(
         "shape",
-        "표 모양이 달라 모으지 않았습니다",
-        "다른 문서의 표와 겹치는 열이 절반이 안 됩니다. 그래도 모으려면 문서 목록에서 표를 골라 주세요.",
-        [first ? { ...nowhere, table: first.no } : nowhere],
+        empty ? "표에 자료가 적힌 줄이 없습니다" : "표 모양이 달라 모으지 않았습니다",
+        empty
+          ? "머리글 아래가 비어 있거나 한 줄짜리 표만 있습니다. 원본을 확인하세요."
+          : "다른 문서의 표와 겹치는 열이 절반이 안 됩니다. 그래도 모으려면 문서 목록에서 표를 골라 주세요.",
+        [{ ...nowhere, table: source.tables[0]!.no }],
       );
     }
     for (const layout of mine) readRows(layout, documents[d]!);
@@ -326,8 +331,13 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     });
 
     const mine = headings.map((h) => columns[columnIndex.get(h.key)!]!);
-    const leadUnit = findUnit(table.lead);
-    const units = headings.map((h) => h.unit ?? leadUnit ?? "원");
+    // '구분 (단위: 천원)'처럼 글자 열의 머리글에 적힌 단위는 표 전체에 대한 말이다.
+    const tableNotes = [table.lead, ...headings.filter((_, x) => mine[x]!.kind === "text").map((h) => h.raw)];
+    const leadUnit = tableNotes.map(findUnit).find((u) => u !== null) ?? null;
+    const units = headings.map((h, x) => (mine[x]!.kind === "money" ? h.unit : null) ?? leadUnit ?? "원");
+    const unknownUnit = [...tableNotes, ...headings.map((h) => h.raw)].map(findUnknownUnit).find((u) => u !== null);
+    if (unknownUnit && !leadUnit && mine.some((c) => c.kind === "money"))
+      report("unit", "표에 적힌 단위를 적용하지 못했습니다", `'${unknownUnit}'이라고 적혀 있습니다. 숫자에 곱하지 않았으니 금액을 확인하세요.`, [place(null, null)]);
     noteHeadings(layout, doc);
 
     const missing = columns.filter((c) => c.expected && !headings.some((h) => h.key === c.key));
@@ -457,7 +467,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
         report(
           "unit",
           `'단위: ${leadUnit}'에 맞춰 금액을 바꿨습니다`,
-          `표 위에 단위가 적혀 있어 숫자에 곱했습니다. 이 표에 적용되는 단위가 맞는지 확인하세요.`,
+          "표 위나 머리글에 적힌 단위를 숫자에 곱했습니다. 이 표에 적용되는 단위가 맞는지 확인하세요.",
           [place(null, null)],
         );
     }

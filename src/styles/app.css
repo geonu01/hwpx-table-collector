@@ -45,7 +45,7 @@
   --paper-head: #ebecea;
   --paper-ink: #ffe25c;
 
-  --shadow-paper: 0 1px 1px rgb(20 26 23 / 0.06), 0 12px 32px rgb(20 26 23 / 0.12);
+  --shadow-paper: 0 0 0 1px rgb(20 26 23 / 0.09), 0 12px 32px rgb(20 26 23 / 0.13);
   --shadow-sheet: 0 2px 4px rgb(20 26 23 / 0.08), 0 24px 56px rgb(20 26 23 / 0.2);
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -511,13 +511,13 @@ h1:focus {
   height: 2.9em;
 }
 .paper-back {
-  top: 1.2em;
-  left: 0.8em;
-  rotate: -5deg;
+  top: 1.4em;
+  left: 2.4em;
+  rotate: -4deg;
 }
 .paper-middle {
   top: 1.4em;
-  left: 11em;
+  left: 12em;
   rotate: -1.5deg;
 }
 .paper-front {

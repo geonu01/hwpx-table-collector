@@ -51,6 +51,11 @@ export function findUnit(text: string): Unit | null {
   return (UNIT_NOTE.exec(text)?.[1] as Unit | undefined) ?? null;
 }
 
+/** '(단위: 천)', '(단위: 원, 명)'처럼 원으로 바꿀 수 없는 단위 안내 */
+export function findUnknownUnit(text: string): string | null {
+  return findUnit(text) ? null : (/[(（[]\s*단위\s*[:：]?[^)）\]]{1,20}[)）\]]/.exec(text)?.[0] ?? null);
+}
+
 export const removeUnit = (text: string) => text.replace(UNIT_NOTE, "");
 
 export const formatNumber = (value: number | bigint) => value.toLocaleString("ko-KR");

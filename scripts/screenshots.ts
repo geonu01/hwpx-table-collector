@@ -43,5 +43,16 @@ for (const colorScheme of ["light", "dark"] as const) {
   await phone.close();
 }
 
+// 주소를 공유할 때 보이는 그림. 배포본에 들어가므로 바뀌면 다시 빌드한다.
+const share = await browser.newPage({ viewport: { width: 1200, height: 630 }, colorScheme: "light", reducedMotion: "reduce", bypassCSP: true });
+await share.goto(url);
+await share.evaluate(() => document.fonts.ready);
+await share.addStyleTag({
+  content: `.topbar, .footer, .actions, .hint, .scope, .start .text-button { display: none !important }
+    .start { grid-template-columns: 400px 1fr; gap: 24px; padding: 0 24px 0 64px }
+    .start h1 { font-size: 48px } .lead { font-size: 21px } .desk { padding-top: 24px }`,
+});
+await share.screenshot({ path: "public/preview.png" });
+
 await browser.close();
 await server.close();

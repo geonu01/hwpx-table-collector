@@ -118,6 +118,18 @@ describe("숫자와 합계", () => {
     expect(kinds(c)).toEqual(["unit"]);
   });
 
+  test("글자 열의 머리글에 적힌 단위는 표 전체에 곱한다", async () => {
+    const c = collect(await documentsOf({ rows: [["구분\n(단위: 백만원)", "예산"], ["가", "3"], ["나", "20"]] }));
+    expect(total(c)).toEqual([23_000_000n]);
+    expect(kinds(c)).toEqual(["unit"]);
+  });
+
+  test("원으로 바꿀 수 없는 단위는 곱하지 않고 알린다", async () => {
+    const c = collect(await documentsOf({ before: "(단위: 천)", rows: [HEAD, ["1", "가", "150"], ["2", "나", "250"]] }));
+    expect(total(c)).toEqual([400n]);
+    expect(c.issues.map((i) => i.title)).toEqual(["표에 적힌 단위를 적용하지 못했습니다"]);
+  });
+
   test("'-'는 값이 없다는 뜻으로 보고 알리지 않는다", async () => {
     const c = collect(await documentsOf({ rows: [HEAD, ["1", "가", "-"], ["2", "나", "100"]] }));
     expect(c.issues).toEqual([]);
@@ -177,6 +189,17 @@ describe("모을 표 고르기", () => {
     const c = collect(await documentsOf(big, small(1), small(3), small(5), small(7)));
     expect(c.rows).toHaveLength(8);
     expect(c.documents[0]!.status).toBe("skipped");
+  });
+
+  test("이름 없는 열끼리는 같은 열로 보지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [["", "", ""], ["가", "나", "다"], ["라", "마", "바"]] }, { rows: [["", "", ""], ["1", "2", "3"]] }));
+    expect(c.documents.map((d) => d.status)).toEqual(["ok", "skipped"]);
+    expect(c.rows).toHaveLength(2);
+  });
+
+  test("머리글만 있는 표는 자료가 없다고 알린다", async () => {
+    const c = collect(await documentsOf({ rows: [HEAD] }));
+    expect(c.issues.map((i) => i.title)).toEqual(["표에 자료가 적힌 줄이 없습니다"]);
   });
 
   test("사용자가 직접 뺀 표는 모양이 다르다고 알리지 않는다", async () => {
