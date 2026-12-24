@@ -143,7 +143,8 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
     if (group) return { role: group, sure: false, reason: "group" };
     if (row.priced) return { role: "data", sure: true, reason: "plain" };
 
-    if (above && (above.rows >= 2 || odd)) return { role: odd || above.sideMatches(row) ? "total" : "data", sure: false, reason: "above" };
+    // 금액이 같은 두 줄은 흔하다. 다만 이미 소계가 나온 표라면 한 줄짜리 묶음의 소계일 수 있다.
+    if (above && (above.rows >= 2 || odd || verdicts.some((v) => v.role === "total"))) return { role: odd || above.sideMatches(row) ? "total" : "data", sure: false, reason: "above" };
     if (isBelow) return { role: odd || below.sideMatches(row) ? "total" : "data", sure: false, reason: "below" };
 
     // 여기부터는 합이 맞지 않는다. 계산이 틀린 합계이거나 읽지 못한 값이 섞인 합계일 수 있다.

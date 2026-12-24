@@ -99,6 +99,11 @@ describe("처음 보는 이름", () => {
     expect(asked(c)).toEqual([[3, "total"], [6, "total"], [7, "total"]]);
   });
 
+  test("한 줄짜리 묶음의 소계도 앞에 다른 소계가 있었으면 물어본다", async () => {
+    const c = await run([["부서", "품명", "금액"], ["총무", "가", "4,440"], ["", "", "4,440"], ["영업", "나", "4,810"], ["영업", "모아서", "4,810"]]);
+    expect(asked(c)).toEqual([[2, "total"], [4, "data"]]);
+  });
+
   test("견적서처럼 공급가액, 부가세, 합계가 이어질 때", async () => {
     const wide = (text: string, amount: string) => [{ text, w: 2 }, { text: amount, x: 2 }];
     const c = await run([...two, wide("공급가액", "1,500,000"), wide("부가세", "150,000"), wide("합계금액", "1,650,000")]);
