@@ -7,12 +7,14 @@
 
 설치도 가입도 필요 없습니다. "예시 문서로 해 보기"를 한 번 누르면 결과가 바로 나옵니다. 내 문서도 넣어 볼 수 있습니다. 예전 형식인 `.hwp` 파일은 한글에서 '다른 이름으로 저장'으로 `HWPX` 형식을 골라 저장한 뒤 넣어 주세요.
 
+<p>
 <a href="https://geonu01.github.io/hwpx-table-collector/"><picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/scene-narrow-dark.png">
   <source media="(max-width: 600px)" srcset="docs/images/scene-narrow-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/scene-dark.png">
   <img src="docs/images/scene-light.png" width="100%" alt="양식이 조금씩 다른 비품 구매 신청서 석 장이 엑셀 표 한 개로 모인 모습. 비어 있는 수량과 '예정'이라고 적힌 금액에 형광펜 표시와 번호가 붙어 있다.">
 </picture></a>
+</p>
 
 개인 프로젝트이고, AI 도구를 활용해 개발했습니다. 화면에 나오는 문서는 모두 지어낸 자료입니다.
 
