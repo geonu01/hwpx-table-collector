@@ -450,7 +450,7 @@ test.each([[2, 2], [3, 2], [3, 1]])("무작위로 만든 %i겹 합계(묶음마�
       return sum;
     };
     const truth = build(0);
-    // 모든 줄의 금액이 같으면 값이 같은 자료와 구별할 수 없다. README의 한계에 적어 두었다.
+    // 모든 줄의 금액이 같으면 값이 같은 자료와 구별할 수 없어 묻지 않고 총액 옆에서 알린다. double-count.test.ts가 본다.
     if (lines.every(([, amount]) => amount === truth)) continue;
     const rows: Rows = [["구분", "예산"], ...lines.map(([name, amount]) => [name, `${amount}`])];
     if (random() < 0.5) rows.push(["총 계", `${truth}`]);

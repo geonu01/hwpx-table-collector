@@ -111,8 +111,9 @@ function collectedSheet({ columns, rows, issues, documents }: Collection): Sheet
 /** 위 줄과 합쳐진 금액 칸은 비워야 열을 더했을 때 합계가 맞는다. */
 const shownText = (value: Value | null) => (value && !value.covered ? value.text : "");
 
-function issueSheet({ issues, documents, columns, rows }: Collection): Sheet<FileContent> {
-  const body = issues.filter((i) => !i.settled).flatMap((issue) =>
+function issueSheet({ issues, hints, documents, columns, rows }: Collection): Sheet<FileContent> {
+  // 화면의 총액 옆에서 알린 것도 적는다. 받은 파일만 보는 사람은 그 알림을 볼 수 없다.
+  const body = [...issues.filter((i) => !i.settled), ...hints].flatMap((issue) =>
     issue.places.map((place): SheetRow => {
       const address = place.row === null ? null : cellAddress(place.row, place.column);
       const line = lineOf({ documents, rows }, place);

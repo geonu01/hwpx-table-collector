@@ -3,6 +3,7 @@
 //
 // 언제나 지키는 규칙: 합계 이름이 없는 줄을 뺄 때는 다른 근거가 아무리 맞아도 묻는다(judgeRows의 마지막 줄).
 // 적힌 합계도 틀릴 수 있어서, 금액이 맞아떨어진다는 것만으로는 남의 자료를 말없이 뺄 수 없다.
+// 여기서 자료로 보고 묻지 않은 줄도 끝이 아니다. double-count.ts가 금액만으로 한 번 더 살펴 총액 옆에서 알린다.
 
 export type Role = "data" | "total";
 export type LabelKind = "total" | "subtotal" | "running";
@@ -27,7 +28,7 @@ export interface RowFacts {
   solo: boolean;
   /** 이름이 '전체', '결제하실 금액'처럼 합계일 수도 있는 말인지 */
   hinted: boolean;
-  /** 수량×단가가 금액과 같은지. 그러면 그 줄 자체로 한 건이다. */
+  /** 수량×단가가 금액과 같은지. 그러면 대개 한 건이지만, 묶음 제목도 '1식'으로 이렇게 적는다. */
   priced: boolean;
   main: (bigint | null)[];
   side: (bigint | null)[];
@@ -170,7 +171,7 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
     if (group === "total") return { role: "total", ask: true, reason: "group" };
     // 품목이 하나뿐인 표의 합계는 그 품목과 금액이 같다. 수량과 단가까지 옮겨 적기도 한다.
     if (above?.rows === 1 && i === 1 && isLast && (odd || row.solo) && (!row.priced || above.sideMatches(row))) return { role: odd ? "total" : "data", ask: true, reason: "same" };
-    // 견줄 금액이 없는 줄은 합계를 부풀리지 않는다.
+    // 묶음이 아니라면 그 줄 자체로 한 건이다. 견줄 금액이 없는 줄은 합계를 부풀리지 않는다.
     if (row.priced || (!row.unread && row.main.every((v) => v === null))) return { role: "data", ask: false, reason: "plain" };
 
     // 바로 앞뒤에 같은 금액의 '합계'가 있으면 이 줄까지 합계일 까닭이 없다. 합계를 적은 앞뒤로 줄을 더한 표에 가깝다.
@@ -265,8 +266,8 @@ function findBundles(rows: RowFacts[], order: number[]): Bundle[][] {
 
   type Path = { sum: bigint[]; children: (Bundle | number)[]; heads: number; echoes: number | null };
   for (let at = order.length - 1; at >= 0; at--) {
-    const { main, unread, priced } = rows[order[at]!]!;
-    if (unread || priced || !main.some((v) => v)) continue;
+    const { main, unread } = rows[order[at]!]!;
+    if (unread || !main.some((v) => v)) continue;
     const reached = new Map<number, Map<string, Path>>([[at + 1, new Map([["", { sum: main.map(() => 0n), children: [], heads: 0, echoes: null }]])]]);
     for (let next = at + 1; next < order.length && reached.size > 0; next++) {
       const paths = reached.get(next);
@@ -344,8 +345,8 @@ function chooseReading(order: number[], found: Bundle[][]): Reading {
 
 /**
  * 찾은 묶음 가운데 우연한 일치가 아닐 만한 것만 고른다.
- * 표 전체가 여러 묶음으로 빈틈없이 나뉘거나, 묶음의 세부 줄만 더한 값이 적힌 합계와 같거나, 서로 상관없는 금액 열이
- * 함께 맞거나, 줄의 모양까지 다르면 근거가 충분하다. 바깥 묶음을 믿으면 안쪽 묶음도 믿는다. 안쪽 제목을 한 번만 세어야
+ * 표 전체가 여러 묶음으로 빈틈없이 나뉘거나, 둘 이상의 묶음이 표의 절반 이상을 차지하거나, 묶음의 세부 줄만 더한 값이
+ * 적힌 합계와 같거나, 서로 상관없는 금액 열이 함께 맞거나, 줄의 모양까지 다르면 근거가 충분하다. 바깥 묶음을 믿으면 안쪽 묶음도 믿는다. 안쪽 제목을 한 번만 세어야
  * 바깥 합이 맞기 때문이다.
  */
 function findGroups(rows: RowFacts[]): { groups: Map<number, Role>; pairs: number[][] } {
@@ -364,8 +365,10 @@ function findGroups(rows: RowFacts[]): { groups: Map<number, Role>; pairs: numbe
     const { main } = tally(left, rows[0]!);
     return !sum.unread && rows.some((row) => row.label?.kind === "total" && !row.label.compound && row.main.some((v) => v) && row.main.every((v, c) => v === null || v === sum.main[c]! - main[c]!));
   };
-  const isWhole = alone === 0 && heads.length >= 2 && bundles.some((b) => !b.echoes);
-  const isExplained = isWhole || (heads.length > 0 && isStatedWithout(heads));
+  const proven = bundles.filter((b) => !b.echoes).length;
+  const isWhole = alone === 0 && heads.length >= 2 && proven > 0;
+  const isMostly = proven >= 2 && alone * 2 <= plain.length;
+  const isExplained = isWhole || isMostly || (heads.length > 0 && isStatedWithout(heads));
   // 적힌 합계가 한 줄만 빠진 합과 같으면, 줄을 더하고 합계를 안 고친 표일 수 있어 빼지 않는다.
   const isSure = isExplained && !plain.some((i) => isStatedWithout([rows[i]!]));
   for (const bundle of bundles) if (isSure || !bundle.echoes) accept(bundle, isSure);
