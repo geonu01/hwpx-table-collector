@@ -153,6 +153,13 @@ describe("적힌 합계와 총액이 다르면 알린다", () => {
     expect([total(removed), open(removed).length]).toEqual([980_000, 0]);
   });
 
+  test("금액 칸이 비고 칸과 합쳐져 있어도 금액으로 읽어 견준다", async () => {
+    const rows = (sum: string): Rows => [["품명", "금액", "비고"], ["책상", { text: "1,000,000", w: 2 }], ["의자", "500,000", "교체"], ["합계", { text: sum, w: 2 }]];
+    const right = await run(rows("1,500,000"));
+    expect([total(right), open(right).length]).toEqual([1_500_000, 0]);
+    expect(open(await run(rows("1,600,000"))).map((i) => i.kind)).toEqual(["total"]);
+  });
+
   test("누계가 줄의 합과 다르면 알린다", async () => {
     const wrong = await run([["월", "금액"], ["1월", "1,000"], ["2월", "2,000"], ["누계", "9,000"]]);
     expect([total(wrong), open(wrong).map((i) => i.kind)]).toEqual([3000, ["total"]]);

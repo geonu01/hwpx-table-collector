@@ -275,10 +275,13 @@ type Reading = { state: "number"; value: number } | { state: "blank" | "covered"
 
 const nothing = (state: "blank" | "covered" | "wide" | "unread"): Reading => ({ state, value: null });
 
-function readNumber(cell: Cell | undefined, x: number, y: number, column: Column, unit: Unit): Reading {
+function readNumber(cell: Cell | undefined, x: number, y: number, mine: Column[], unit: Unit): Reading {
   if (!cell?.text || isDash(cell.text)) return nothing("blank");
+  const column = mine[x]!;
+  // 금액 칸을 비고 같은 글자 칸과 합쳤으면 그 금액은 이 열의 값이다. 숫자 열끼리 합쳤으면 어느 열의 값인지 알 수 없다.
+  const isWithText = cell.x === x && mine.slice(x + 1, x + cell.w).every((c) => c.kind === "text");
   // 합친 칸은 여러 자리에 걸쳐 보이지만 숫자는 한 번만 읽어야 합계가 맞는다.
-  if (cell.w > 1) return nothing(cell.x === x && cell.y === y ? "wide" : "covered");
+  if (cell.w > 1 && !isWithText) return nothing(cell.x === x && cell.y === y ? "wide" : "covered");
   if (cell.y !== y) return nothing("covered");
   const value = column.kind === "money" ? parseWon(cell.text, unit) : parseCount(cell.text);
   return value === null ? nothing("unread") : { state: "number", value };
@@ -514,7 +517,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     const numberAt = (y: number, x: number): Reading => {
       const at = y * table.width + x;
       let reading = readings.get(at);
-      if (!reading) readings.set(at, (reading = readNumber(grid[y]![x], x, y, mine[x]!, units[x]!)));
+      if (!reading) readings.set(at, (reading = readNumber(grid[y]![x], x, y, mine, units[x]!)));
       return reading;
     };
     const filled = headings.map((_, x) => lines.data.filter((y) => fold(grid[y]![x])).length);
