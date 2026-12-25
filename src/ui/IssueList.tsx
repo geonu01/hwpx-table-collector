@@ -25,6 +25,8 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
   useEffect(() => {
     const button = list.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
     button?.parentElement?.scrollIntoView({ block: "nearest" });
+    // 원본이 여러 개 붙어 패널보다 긴 카드는 위 줄만으로는 제목이 가려진다.
+    button?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
   const move = (step: number) => onSelect(selected === null ? 0 : (selected + step + issues.length) % issues.length);

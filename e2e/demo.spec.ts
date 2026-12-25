@@ -130,6 +130,16 @@ test("합계인지 애매한 줄은 그 자리에서 정하고, 정한 대로 �
   expect(sheets[1]!.data).toHaveLength(1);
 });
 
+test("한 번에 묻는 줄이 많아도 무엇을 묻는지 제목부터 보인다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const rows = [["지점", "금액"], ["강남 합계", "1,000,000"], ["서초 합계", "2,000,000"], ["송파 합계", "3,000,000"], ["마포 합계", "4,000,000"]];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "지점.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
+  const issue = page.locator(".issue[data-open=true]");
+  await expect(issue.locator(".issue-title")).toContainText("'강남 합계'");
+  await expect(issue.locator(".issue-head")).toBeInViewport({ ratio: 1 });
+});
+
 test("합계를 적은 뒤에 더한 줄은 넣어 두고 알리며, 그 자리에서 뺄 수 있다", async ({ page }) => {
   const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
   const rows = [["품명", "단위(EA)", "수량", "금액"], ["책상", "EA", "2", "700,000"], ["의자", "EA", "1", "280,000"], ["합계", "", "", "980,000"], ["배송 설치비", "식", "1", "900,000"]];
