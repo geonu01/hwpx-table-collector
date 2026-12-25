@@ -2,7 +2,7 @@
 // 값을 고치거나 빈 칸을 채우지 않는다. 바꿔 읽은 것은 모두 notes에, 확신할 수 없는 것은 issues에 남긴다.
 import { findRepeatedTables, findRepeats, findSplitRows, type RepeatedTable, type TableAmounts } from "./double-count.ts";
 import type { Cell, SourceTable } from "./hwpx.ts";
-import { isHint, judgeRows, totalLabel, type Label, type Reason, type Role, type RowFacts } from "./total-rows.ts";
+import { isHint, judgeRows, totalLabel, type Label, type Reason, type Role, type RowFacts, type Verdict } from "./total-rows.ts";
 import { findUnit, findUnitInNote, findUnknownUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
 
 export interface SourceDocument {
@@ -32,7 +32,7 @@ export interface Choices {
   kinds?: Record<string, ColumnKind>;
   /** 겹침을 볼 열. null이면 줄 전체가 같은지 본다. */
   duplicateKey?: string | null;
-  /** 합계인지 애매한 줄을 사용자가 정한 것. 키는 rowId() */
+  /** 넣을지 뺄지 사용자가 정한 줄. 키는 rowId() */
   rows?: Record<string, Role>;
 }
 
@@ -58,7 +58,8 @@ export interface Row {
   values: (Value | null)[];
 }
 
-export type IssueKind = "failed" | "shape" | "columns" | "unit" | "empty" | "number" | "merged" | "duplicate" | "total" | "total-row" | "uncovered" | "content" | "repeat" | "twins" | "repeated-table";
+/** instead: 뺀 세부표 대신 더한 총괄표. row: 합계인지 묻지 않았는데 사용자가 정한 줄. */
+export type IssueKind = "failed" | "shape" | "columns" | "unit" | "empty" | "number" | "merged" | "duplicate" | "total" | "total-row" | "uncovered" | "content" | "repeat" | "twins" | "repeated-table" | "instead" | "row";
 
 export interface Place {
   document: number;
@@ -118,7 +119,7 @@ export interface Collection {
   rows: Row[];
   issues: Issue[];
   /**
-   * 같은 돈을 두 번 더했을 수 있지만 우연일 수도 있는 곳. 확인할 곳으로 세지 않고 총액 옆에서 알린다.
+   * 같은 돈을 두 번 더했을 수 있지만 우연일 수도 있는 곳과, 세부표 대신 더한 총괄표. 확인할 곳으로 세지 않고 총액 옆에서 알린다.
    * 번호는 issues에 이어서 매긴다.
    */
   hints: Issue[];
@@ -376,10 +377,12 @@ function endingRun(earlier: number[], valueOf: (n: number) => bigint, stated: bi
   return undefined;
 }
 
+const numbers = (tables: number[]) => tables.map((no) => `표 ${no}`).join(", ");
+
 /** "'가', '나' 줄", 많으면 "'가', '나', '다' 등 7줄" */
 const listOf = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} 등 ${names.length}줄` : `${names.join(", ")} 줄`);
 
-const TOTAL_REASONS: Record<Reason, string> = {
+const TOTAL_REASONS: Record<Reason | "user", string> = {
   plain: "",
   label: "",
   user: "",
@@ -400,36 +403,98 @@ const TOTAL_REASONS: Record<Reason, string> = {
 export const tableId = (document: number, table: number) => `${document}:${table}`;
 export const rowId = (document: number, table: number, y: number) => `${document}:${table}:${y}`;
 
-/** 다른 표와 합이 같은 표와, 그 표를 지금 넣었는지 */
+/** 합이 같은 표와, 그 금액 열 */
 interface TableRepeat extends RepeatedTable {
   document: number;
-  /** 합이 같은 금액 열의 이름 */
-  label: string;
-  role: Role;
-  settled: boolean;
+  key: string;
+}
+
+/** 표 하나에서 찾은 것. 줄은 원본 표의 행 번호로 적는다. */
+interface LineFindings {
+  /** 금액이 parts를 더한 값과 같은 줄. x는 그 금액이 적힌 열이다. */
+  sums: { y: number; parts: number[]; x: number }[];
+  twins: number[][];
+  uncovered: number[];
+}
+
+/** 세부 내역이 따로 적힌 총괄 줄. 줄은 rowId()로 적는다. */
+interface SplitFinding {
+  document: number;
+  table: number;
+  key: string;
+  isLikely: boolean;
+  heads: { id: string; parts: string[] }[];
+}
+
+interface Findings {
+  repeats: TableRepeat[];
+  splits: SplitFinding[];
+  /** 키는 tableId() */
+  lines: Map<string, LineFindings>;
+}
+
+/** 사용자가 답하기 전의 자료로 판단한 것. 답할 때마다 다시 판단하면 답하지 않은 줄과 표까지 따라 바뀐다. */
+interface Before {
+  /** 자동으로 뺄 총괄표 */
+  out: Set<string>;
+  summaries: TableRepeat[];
+  columns: Map<string, Column>;
+  found: Findings[];
 }
 
 /**
- * 한 번 모아 본 결과에서 총괄표와 세부표처럼 같은 돈을 두 번 적은 표를 찾고, 있으면 그 표를 빼거나 알리며 다시 모은다.
- * 표를 빼면 열과 기준 표가 달라질 수 있어 줄만 지우지 않고 처음부터 다시 한다.
+ * 총괄표, 합계 줄, 열의 종류는 사용자가 줄과 표를 정하기 전의 자료로 판단하고, 그 위에 답을 얹는다.
+ * 그래서 총액은 답한 줄과 표만큼만 바뀐다. 답한 뒤에 새로 찾은 것은 넣어 둔 채로 묻고, 답하지 않은 물음은 남긴다.
  */
 export function collect(sources: SourceDocument[], choices: Choices = {}): Collection {
-  const chosen = choices.tables ?? {};
-  // 사용자가 뺀 표도 일단 넣고 견준다. 그래야 왜 뺐는지 남기고 되돌릴 수 있게 한다.
-  const added = Object.fromEntries(Object.entries(chosen).filter(([, on]) => on));
-  const all = gather(sources, { ...choices, tables: added }, []);
-  const money = all.totals.map((t) => t.column);
-  const repeats = sources.flatMap((_, d) =>
-    findRepeatedTables(amountsOf(all.rows, money, d), (no) => chosen[tableId(d, no)] === false).map((found): TableRepeat => {
-      const decided = found.tables.map((no) => chosen[tableId(d, no)]);
-      const settled = decided.every((on) => on !== undefined);
-      const { label } = all.columns[money[found.column]!]!;
-      return { ...found, document: d, label, settled, role: (settled ? decided.includes(false) : found.evidence === "summary") ? "total" : "data" };
-    }),
-  );
-  if (repeats.length === 0 && Object.keys(added).length === Object.keys(chosen).length) return all;
-  const removed = repeats.filter((r) => r.role === "total").flatMap((r) => r.tables.map((no) => [tableId(r.document, no), false]));
-  return gather(sources, { ...choices, tables: { ...Object.fromEntries(removed), ...chosen } }, repeats);
+  const { rows = {}, tables = {}, ...reading } = choices;
+  const start = gather(sources, reading);
+  const summaries = start.found.repeats.filter((r) => r.evidence === "summary");
+  const before = (chosen: Record<string, boolean>, columns: Before["columns"], found: Findings[]): Before => ({ out: keepOut(start.found.repeats, chosen), summaries, columns, found });
+  // 표를 빼면 열과 기준 표가 달라질 수 있어 줄만 지우지 않고 처음부터 다시 모은다.
+  const first = summaries.length === 0 ? start : gather(sources, reading, before({}, new Map(), [{ repeats: start.found.repeats, splits: [], lines: new Map() }]));
+  if (Object.keys(rows).length + Object.keys(tables).length === 0) return first.result;
+
+  const columns = new Map([...start.result.columns, ...first.result.columns].map((c) => [c.key, c]));
+  const found = [{ ...first.found, repeats: [...start.found.repeats, ...first.found.repeats] }];
+  const put = Object.entries(rows).filter(([, role]) => role === "data");
+  const taken = Object.keys(rows).filter((id) => rows[id] === "total");
+  const added = Object.fromEntries(Object.entries(tables).filter(([, on]) => on));
+  const heads = new Set<string>();
+  // 제목 줄을 빼야 비로소 보이는 짝이 있다. 두 번 적힌 줄까지 빼면 금액이 어긋나 그 짝을 놓치므로, 제목만 뺀 자료도 살핀다.
+  for (let last = first, isFirst = true; ; isFirst = false) {
+    const asked = new Set([...last.result.issues, ...last.result.hints].flatMap((i) => (i.kind === "total-row" || i.kind === "repeat" ? i.decision!.rows : [])));
+    const more = taken.filter((id) => asked.has(id) && !heads.has(id));
+    for (const id of more) heads.add(id);
+    const isSame = heads.size === taken.length && Object.keys(added).length === Object.keys(tables).length;
+    if (isSame || (more.length === 0 && !(isFirst && put.length + Object.keys(added).length > 0))) break;
+    last = gather(sources, { ...reading, rows: Object.fromEntries([...put, ...[...heads].map((id) => [id, "total"] as const)]), tables: added }, before(added, columns, [...found]));
+    found.push(last.found);
+  }
+  return gather(sources, choices, before(tables, columns, found)).result;
+}
+
+/**
+ * 처음에 뺀 총괄표 가운데 지금도 빼 둘 것. 세부표가 하나라도 남아 있으면 그대로 뺀다.
+ * 같은 돈을 적은 표를 사용자가 모두 빼면 그 돈이 총액에서 통째로 사라지므로 총괄표 하나를 대신 넣는다.
+ */
+function keepOut(repeats: TableRepeat[], tables: Record<string, boolean>): Set<string> {
+  let groups: Set<string>[] = [];
+  for (const { document, tables: some, same } of repeats) {
+    const ids = [...some, ...same].map((no) => tableId(document, no));
+    const isJoined = (g: Set<string>) => ids.some((id) => g.has(id));
+    groups = [...groups.filter((g) => !isJoined(g)), new Set([...ids, ...groups.filter(isJoined).flatMap((g) => [...g])])];
+  }
+  const size = ({ amount }: TableRepeat) => (amount < 0n ? -amount : amount);
+  const out = new Set<string>();
+  for (const group of groups) {
+    const summaries = new Map(repeats.flatMap((r) => (r.evidence === "summary" ? [[tableId(r.document, r.tables[0]!), r] as const] : [])).filter(([id]) => group.has(id) && tables[id] === undefined));
+    const isLeft = [...group].some((id) => !summaries.has(id) && tables[id] !== false);
+    // 여러 겹이면 금액이 큰 것, 같으면 줄이 많은 것을 넣는다. 줄이 적은 표부터 찾으므로 뒤에 찾은 것이 줄이 많다.
+    const [back] = isLeft ? [] : [...summaries].reverse().sort(([, a], [, b]) => Number(size(b) - size(a)));
+    for (const id of summaries.keys()) if (id !== back?.[0]) out.add(id);
+  }
+  return out;
 }
 
 /** 한 문서에서 더하기로 한 줄을 표별로 나눠, 금액 열의 값만 남긴다. */
@@ -444,12 +509,14 @@ function amountsOf(rows: Row[], money: number[], document: number): TableAmounts
   return [...tables.values()];
 }
 
-function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepeat[]): Collection {
+const NOTHING: Before = { out: new Set(), summaries: [], columns: new Map(), found: [] };
+
+function gather(sources: SourceDocument[], choices: Choices, before = NOTHING): { result: Collection; found: Findings } {
   const labels = shortNames(sources.map((s) => s.name));
   const layouts = sources.flatMap((source, d) => source.tables.map((t) => layOut(d, t)));
   const base = chooseBase(layouts);
   const suggested = (l: Layout) => base !== null && looksLike(l, base);
-  const included = (l: Layout) => choices.tables?.[tableId(l.document, l.table.no)] ?? suggested(l);
+  const included = (l: Layout) => choices.tables?.[tableId(l.document, l.table.no)] ?? (suggested(l) && !before.out.has(tableId(l.document, l.table.no)));
   const chosen = layouts.filter(included);
 
   const columns = unionColumns(base, chosen, choices);
@@ -479,6 +546,9 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
   const hints: Issue[] = [];
   /** 적힌 합계가 모은 줄의 합과 같은 표 */
   const stated = new Set<string>();
+  /** 더하기로 한 줄의 rowId()와 모은 표의 자리 */
+  const rowAt = new Map<string, number>();
+  const found: Findings = { repeats: [], splits: [], lines: new Map() };
   const report = (kind: IssueKind, title: string, detail: string, places: Place[], more: Pick<Issue, "decision" | "settled"> = {}, list = issues) =>
     list.push({ id: list.length, kind, title, detail, places, ...more });
 
@@ -505,8 +575,7 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
       report("shape", title!, detail!, [{ ...nowhere, table: (form ?? own[0]!).table.no }]);
     }
     for (const layout of mine) readRows(layout, documents[d]!);
-    reportRepeatedTables(d);
-    reportSplitRows(d);
+    reportSplitRows(d, reportRepeatedTables(d));
     const left = documents[d]!.tables.filter((t) => !t.included && !t.suggested).length;
     if (left > 0 && mine.length > 0) documents[d]!.notes.push(`모양이 다른 표 ${left}개는 모으지 않았습니다`);
   });
@@ -533,68 +602,171 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
   });
 
   hints.forEach((hint, i) => (hint.id = issues.length + i));
-  return { documents, columns, rows, issues, hints, totals, duplicateKey: duplicateKey() };
+  return { result: { documents, columns, rows, issues, hints, totals, duplicateKey: duplicateKey() }, found };
 
   // ── 같은 돈을 두 번 적은 표 ──
 
-  function reportRepeatedTables(d: number): void {
-    const numbers = (list: number[]) => list.map((no) => `표 ${no}`).join(", ");
-    for (const { document, tables, same, label, amount, evidence, role, settled } of repeats) {
-      if (document !== d) continue;
-      const names = numbers(tables);
-      const others = numbers(same);
-      const all = [...tables, ...same].sort((x, y) => x - y);
-      const places = all.map((no): Place => ({ document: d, table: no, y: null, x: null, row: null, column: null }));
-      const say = (title: string, detail: string, list = issues) => report("repeated-table", title, detail, places, { decision: { rows: [], tables, role }, settled }, list);
-      const note = (text: string) => documents[d]!.notes.push(`${withParticle(names, "은", "는")} ${text}`);
-      const sum = `${quote([label])} 합은 ${tables.length > 1 ? "모두" : "양쪽 모두"} ${formatWon(amount)}입니다.`;
-      if (settled) {
-        note(`직접 ${role === "total" ? "빼기로" : "넣기로"} 정했습니다`);
-        say(`${withParticle(names, "은", "는")} 직접 정했습니다`, role === "total" ? "뺐습니다." : "다른 표와 함께 더했습니다.");
-      } else if (role === "total") {
-        note(`${others}의 총괄표로 보고 뺐습니다. 확인할 곳에 올렸습니다`);
+  /** 묻거나 알린 표의 번호를 돌려준다. */
+  function reportRepeatedTables(d: number): Set<number> {
+    const mine = amountsOf(rows, money, d);
+    const amounts = new Map(mine.map((t) => [t.no, t.rows]));
+    const own = findRepeatedTables(mine).map((r): TableRepeat => ({ ...r, document: d, key: columns[money[r.column]!]!.key }));
+    found.repeats.push(...own);
+
+    const reported = new Set<number>();
+    const isOn = (no: number) => documents[d]!.tables.some((t) => t.no === no && t.included);
+    const answerOf = (no: number) => choices.tables?.[tableId(d, no)];
+    const summaryOf = (no: number) => before.summaries.find((r) => r.document === d && r.tables[0] === no);
+    /** 세부표도 총괄표라 빠져 있으면, 실제로 더한 더 안쪽의 세부표 */
+    const detailsOf = (no: number): number[] => (isOn(no) ? [no] : (summaryOf(no)?.same.flatMap(detailsOf) ?? [no]));
+    const seen: Set<number>[] = [];
+
+    for (const repeat of [...before.found.flatMap((f) => f.repeats.filter((r) => r.document === d)), ...own]) {
+      const { tables, key, amount, evidence } = repeat;
+      if (seen.some((s) => [...tables, ...repeat.same].every((no) => s.has(no)))) continue;
+      seen.push(new Set([...tables, ...repeat.same]));
+      const same = [...new Set(repeat.same.flatMap(detailsOf))].sort((a, b) => a - b);
+      const column = money.indexOf(columnIndex.get(key) ?? -1);
+      const sumOf = (list: number[]) => list.reduce((sum, no) => (amounts.get(no) ?? []).reduce((s, row) => s + (row[column] ?? 0n), sum), 0n);
+      const say = (list: number[], others: number[], role: Role, title: string, detail: string, kind: IssueKind = "repeated-table", settled = false, into = issues) => {
+        for (const no of list) reported.add(no);
+        const places = [...list, ...others].sort((a, b) => a - b).map((no): Place => ({ document: d, table: no, y: null, x: null, row: null, column: null }));
+        report(kind, title, detail, places, { decision: { rows: [], tables: list, role }, settled }, into);
+      };
+      const note = (list: number[], text: string) => documents[d]!.notes.push(`${withParticle(numbers(list), "은", "는")} ${text}`);
+      const tellSettled = (list: number[], others: number[]) => {
+        const role = isOn(list[0]!) ? "data" : "total";
+        const together = others.filter(isOn);
+        note(list, `직접 ${role === "total" ? "빼기로" : "넣기로"} 정했습니다`);
+        say(list, others, role, `${withParticle(numbers(list), "은", "는")} 직접 정했습니다`, role === "total" ? "뺐습니다." : together.length > 0 ? `${withParticle(numbers(together), "과", "와")} 함께 더했습니다.` : "더했습니다.", "repeated-table", true);
+      };
+      const tellSame = (list: number[], others: number[]) => {
+        const all = [...list, ...others].sort((a, b) => a - b);
+        // 답한 뒤에는 금액이 달라져 있을 수 있다. 그래도 같은 돈을 적은 표인지는 아직 답하지 않았다.
+        const isPast = [...list.map((no) => sumOf([no])), sumOf(others)].some((sum) => sum !== amount);
+        const [past, sum] = isPast ? ["같았습니다", "원이었습니다"] : ["같습니다", "원입니다"];
         say(
-          `${object(names)} 총괄표로 보고 뺐습니다`,
-          `${withParticle(names, "은", "는")} 줄마다 ${others}에 이어진 줄들의 합과 같습니다. ${sum} 함께 더하면 같은 돈이 두 번 들어가, 세부 내역인 ${others}만 더했습니다. 서로 다른 돈이면 '모두 더하기'를 고르세요.`,
-        );
-      } else {
-        say(
-          same.length > 1 ? `${names}의 합이 ${object(others)} 더한 값과 같습니다` : `${numbers(all)}의 합이 같습니다`,
-          `${sum} 같은 돈을 다르게 정리한 표라면 지금은 ${tables.length > 1 ? "여러" : "두"} 번 더해져 있으니 ${object(names)} 빼 주세요. 서로 다른 돈이면 그대로 두면 됩니다.`,
+          list,
+          others,
+          "data",
+          others.length > 1 ? `${numbers(list)}의 합이 ${object(numbers(others))} 더한 값과 ${past}` : `${numbers(all)}의 합이 ${past}`,
+          `${isPast ? "줄이나 표를 직접 정하기 전에는 " : ""}${quote([labelOf(key)])} 합${isPast ? "이" : "은"} ${list.length > 1 ? "모두" : "양쪽 모두"} ${formatWon(amount).replace(/원$/, sum)}. 같은 돈을 다르게 정리한 표라면 지금은 ${list.length > 1 ? "여러" : "두"} 번 더해져 있으니 ${object(numbers(list))} 빼 주세요. 서로 다른 돈이면 그대로 두면 됩니다.`,
+          "repeated-table",
+          false,
           evidence === "weak" ? hints : issues,
+        );
+      };
+
+      for (const on of [true, false]) {
+        const answered = tables.filter((no) => answerOf(no) === on);
+        if (answered.length > 0) tellSettled(answered, same.filter((no) => !answered.includes(no)));
+      }
+      const open = tables.filter((no) => answerOf(no) === undefined && !reported.has(no));
+      if (open.length === 0) continue;
+      if (summaryOf(open[0]!) === repeat) tellSummary(open[0]!);
+      else {
+        const on = open.filter(isOn);
+        if (on.length > 0 && same.some(isOn)) tellSame(on, same);
+        else {
+          if (on.length > 1) tellSame(on.slice(0, -1), on.slice(-1));
+          const answered = same.filter((no) => answerOf(no) === false && !reported.has(no));
+          if (on.length > 0 && answered.length > 0) tellSettled(answered, on);
+        }
+      }
+
+      function tellSummary(no: number): void {
+        const [name, others] = [numbers([no]), numbers(same)];
+        const removed = same.filter((n) => !isOn(n));
+        const added = same.filter(isOn);
+        if (isOn(no)) {
+          note([no], `${others}의 총괄표입니다. ${object(others)} 직접 빼서 대신 더했습니다`);
+          say(
+            [no],
+            same,
+            "data",
+            `${object(others)} 빼서 총괄표인 ${object(name)} 대신 더했습니다`,
+            `${withParticle(name, "은", "는")} 줄마다 ${others}에 이어진 줄들의 합과 같은 총괄표라 처음에는 더하지 않았습니다. ${object(others)} 직접 빼면 같은 돈이 총액에서 통째로 사라지므로 ${object(name)} 넣었습니다. 이 돈을 모두 빼려면 ${name}도 빼 주세요.`,
+            "instead",
+            false,
+            hints,
+          );
+          return;
+        }
+        const now = sumOf(added);
+        const isPast = removed.length > 0 || now !== amount;
+        note([no], `${others}의 총괄표로 보고 뺐습니다. 확인할 곳에 올렸습니다`);
+        say(
+          [no],
+          same,
+          "total",
+          `${object(name)} 총괄표로 보고 뺐습니다`,
+          [
+            isPast
+              ? `줄이나 표를 직접 정하기 전에는 ${topic(name)} 줄마다 ${others}에 이어진 줄들의 합과 같았고, ${quote([labelOf(key)])} 합은 양쪽 모두 ${formatWon(amount)}이었습니다. 함께 더하면 같은 돈이 두 번 들어가 뺐습니다.`
+              : `${withParticle(name, "은", "는")} 줄마다 ${others}에 이어진 줄들의 합과 같습니다. ${quote([labelOf(key)])} 합은 양쪽 모두 ${formatWon(amount)}입니다. 함께 더하면 같은 돈이 두 번 들어가, 세부 내역인 ${others}만 더했습니다.`,
+            isPast && added.length > 0 && `지금은 ${numbers(added)}에서 ${formatWon(now)}을 더했습니다.`,
+            removed.length > 0 && `${withParticle(numbers(removed), "은", "는")} 직접 뺐습니다.`,
+            added.length === 0 && "같은 돈을 적은 다른 표가 남아 있어 총괄표도 그대로 빼 두었습니다.",
+            `서로 다른 돈이면 ${name}도 더해 주세요.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
         );
       }
     }
+    return reported;
+  }
+
+  function labelOf(key: string): string {
+    return (columns.find((c) => c.key === key) ?? before.columns.get(key))!.label;
   }
 
   /** 총괄표와 세부표의 항목이 서로 달라 합이 맞지 않는 문서에서는, 세부 내역이 따로 적힌 줄을 짚는다. */
-  function reportSplitRows(d: number): void {
-    const reported = new Set(repeats.flatMap((r) => (r.document === d ? r.tables : [])));
+  function reportSplitRows(d: number, reported: Set<number>): void {
     const asked = new Set([...issues, ...hints].flatMap((i) => i.decision?.rows ?? []));
     const mine = amountsOf(rows, money, d).filter((t) => !reported.has(t.no));
-    for (const { table, rows: heads, others, column, isLikely } of findSplitRows(mine, (no) => stated.has(tableId(d, no)))) {
-      // 표마다 모은 줄이 이어져 있으므로, 첫 줄의 자리에 줄 번호를 더하면 모은 표의 자리가 된다.
-      const start = rows.findIndex((r) => r.document === d && r.table === table);
-      const list = heads.map((i) => ({ index: start + i, row: rows[start + i]! })).filter(({ row }) => !asked.has(rowId(d, table, row.y)));
+    // 표마다 모은 줄이 이어져 있으므로, 첫 줄의 자리에 줄 번호를 더하면 모은 표의 자리가 된다.
+    const starts = new Map(mine.map(({ no }) => [no, rows.findIndex((r) => r.document === d && r.table === no)]));
+    const idOf = (table: number, row: number) => rowId(d, table, rows[starts.get(table)! + row]!.y);
+    const own = findSplitRows(mine, (no) => stated.has(tableId(d, no))).map(
+      ({ table, rows: heads, parts, column, isLikely }): SplitFinding => ({
+        document: d,
+        table,
+        key: columns[money[column]!]!.key,
+        isLikely,
+        heads: heads.map((row, i) => ({ id: idOf(table, row), parts: parts[i]!.map((p) => idOf(p.table, p.row)) })),
+      }),
+    );
+    found.splits.push(...own);
+
+    for (const { document, table, key, isLikely, heads } of [...before.found.flatMap((f) => f.splits), ...own]) {
+      if (document !== d || reported.has(table)) continue;
+      const list = heads.filter(({ id, parts }) => rowAt.has(id) && !asked.has(id) && parts.some((p) => rowAt.has(p))).map(({ id, parts }) => ({ id, parts, index: rowAt.get(id)!, row: rows[rowAt.get(id)!]! }));
       if (list.length === 0) continue;
+      for (const { id } of list) asked.add(id);
       const names = listOf(list.map(({ row }) => nameIn(row.values.map((v) => v?.cell), row.y)));
+      const others = [...new Set(list.flatMap(({ parts }) => parts.filter((p) => rowAt.has(p)).map((p) => rows[rowAt.get(p)!]!.table)))].sort((a, b) => a - b);
       const isInside = others[0] === table;
-      const where = isInside ? "이 표의 다른 줄" : others.map((no) => `표 ${no}`).join(", ");
-      const [only] = list.length === 1 ? list : [];
+      const where = isInside ? "이 표의 다른 줄" : numbers(others);
+      const isPast = list.some(({ parts }) => !parts.every((p) => rowAt.has(p)));
+      const only = heads.length === 1 ? list[0] : undefined;
       report(
         "repeat",
-        only ? `${names}이 ${where}의 합과 같습니다` : `${names}의 내역이 ${where}에 또 있는 것 같습니다`,
+        only ? `${names}이 ${where}의 합과 ${isPast ? "같았습니다" : "같습니다"}` : `${names}의 내역이 ${where}에 또 있는 것 같습니다`,
         [
+          isPast && "줄이나 표를 직접 정하기 전의 금액으로 견줬습니다.",
           only
-            ? `${columns[money[column]!]!.label} ${formatWon(only.row.values[money[column]!]!.number!)}이 ${object(where)} 모두 더한 값입니다.`
-            : `줄마다 ${topic(columns[money[column]!]!.label)} ${where}에 이어진 줄들의 합과 같습니다.`,
+            ? `${labelOf(key)} ${formatWon(only.row.values[columnIndex.get(key)!]!.number!)}이 ${object(where)} 모두 더한 값${isPast ? "이었습니다" : "입니다"}.`
+            : `줄마다 ${topic(labelOf(key))} ${where}에 이어진 줄들의 합과 ${isPast ? "같았습니다" : "같습니다"}.`,
           "세부 내역을 따로 적은 것이면 지금은 같은 돈이 두 번 더해져 있으니 빼 주세요. 서로 다른 돈이면 그대로 두면 됩니다.",
-        ].join(" "),
+        ]
+          .filter(Boolean)
+          .join(" "),
         [
           ...list.slice(0, 3).map(({ index, row }): Place => ({ document: d, table, y: row.y, x: null, row: index, column: null })),
           ...(isInside ? [] : others).map((no): Place => ({ document: d, table: no, y: null, x: null, row: null, column: null })),
         ],
-        { decision: { rows: list.map(({ row }) => rowId(d, table, row.y)), role: "data" } },
+        { decision: { rows: list.map(({ id }) => id), role: "data" } },
         isLikely ? issues : hints,
       );
     }
@@ -652,8 +824,18 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
       return others > 0 && filled[x]! - (fold(grid[y]![x]) ? 1 : 0) >= others * 0.6;
     };
     const facts = lines.data.map((y) => factsOf(layout, mine, y, numberAt, usuallyFilled));
-    facts.forEach((f, i) => (f.fixed = choices.rows?.[rowId(document, table.no, lines.data[i]!)]));
-    const verdicts = judgeRows(facts);
+    const judged = judgeRows(facts);
+    // 답은 판단에 섞지 않고 그 위에 얹는다. 섞으면 줄 하나를 뺄 때 답하지 않은 소계가 자료로 바뀐다.
+    const verdicts = judged.map((verdict, i): Omit<Verdict, "reason"> & { reason: Reason | "user" } => {
+      const role = choices.rows?.[rowId(document, table.no, lines.data[i]!)];
+      return role ? { role, ask: false, reason: "user" } : verdict;
+    });
+    const indexOf = new Map(lines.data.map((y, i) => [y, i]));
+    const isAdded = (y: number) => verdicts[indexOf.get(y)!]!.role === "data";
+    const id = tableId(document, table.no);
+    const earlier = before.found.flatMap((f) => f.lines.get(id) ?? []);
+    const noticed: LineFindings = { sums: [], twins: [], uncovered: [] };
+    found.lines.set(id, noticed);
     const dataLines = lines.data.filter((_, i) => verdicts[i]!.role === "data");
 
     const converted = new Set<Unit>();
@@ -666,8 +848,8 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
     askAboutTotals(uncovered);
     noteTotals(checks, uncovered.size > 0);
     // 문서에 적힌 합계가 모은 줄의 합과 같으면 이 표 안에서 두 번 더한 것은 없다.
-    const isStated = checkAsides() || checks.some((c) => c.result === "same" && c.label.kind === "total" && c.covers.length === dataLines.length);
-    if (isStated) stated.add(tableId(document, table.no));
+    const isStated = checkAsides() || isWhollyStated(checks);
+    if (isStated) stated.add(id);
     else hintRepeats(uncovered);
     noteLines();
 
@@ -689,6 +871,7 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
       const cells = grid[y]!;
       const row: Row = { document, table: table.no, y, line: y - bodyStart + 1, values: columns.map(() => null) };
       const rowIndex = rows.push(row) - 1;
+      rowAt.set(rowId(document, table.no, y), rowIndex);
       doc.rows += 1;
       doc.tables.find((t) => t.no === table.no)!.rows += 1;
 
@@ -762,7 +945,7 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
         const name = nameOf(y);
         if (reason === "user") {
           doc.notes.push(`${name} 줄은 직접 ${role === "total" ? "빼기로" : "넣기로"} 정했습니다`);
-          report("total-row", `${name} 줄은 직접 정했습니다`, role === "total" ? "뺐습니다." : "자료로 넣었습니다.", [place(y, null, rowIndexes[i])], {
+          report(judged[i]!.ask || judged[i]!.role === "total" ? "total-row" : "row", `${name} 줄은 직접 정했습니다`, role === "total" ? "뺐습니다." : "자료로 넣었습니다.", [place(y, null, rowIndexes[i])], {
             decision: { rows: [rowId(document, table.no, y)], role },
             settled: true,
           });
@@ -801,35 +984,45 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
       const data = verdicts.flatMap((v, i) => (v.role === "data" ? [i] : []));
       const summed = mine.flatMap((c, x) => (c.summed ? [x] : []));
       const lineAt = (n: number) => lines.data[data[n]!]!;
-      const amountAt = (n: number, x: number) => numberAt(lineAt(n), x).value;
-      const isKnown = (n: number) => verdicts[data[n]!]!.ask || verdicts[data[n]!]!.reason === "user" || uncovered.has(data[n]!);
-      const amounts = summed.map((x) => data.map((_, n) => (amountAt(n, x) === null ? null : BigInt(amountAt(n, x)!))));
-      const { sums, twins } = findRepeats(amounts, isKnown);
+      const amountAt = (y: number, x: number) => numberAt(y, x).value;
+      const isKnownLine = (y: number) => verdicts[indexOf.get(y)!]!.ask || verdicts[indexOf.get(y)!]!.reason === "user" || uncovered.has(indexOf.get(y)!);
+      const amounts = summed.map((x) => data.map((_, n) => (amountAt(lineAt(n), x) === null ? null : BigInt(amountAt(lineAt(n), x)!))));
+      const now = findRepeats(amounts, (n) => isKnownLine(lineAt(n)));
+      noticed.sums.push(...now.sums.map(({ at, parts, column }) => ({ y: lineAt(at), parts: parts.map(lineAt), x: summed[column]! })));
+      noticed.twins.push(...now.twins.map((list) => list.map(lineAt)));
 
-      const namesOf = (list: number[]) => listOf(list.map((n) => nameOf(lineAt(n))));
-      const hint = (kind: IssueKind, title: string, detail: string, heads: number[]) => {
-        const places = heads.slice(0, 3).map((n) => place(lineAt(n), null, rowIndexes[data[n]!]));
-        report(kind, title, detail, places, { decision: { rows: heads.map((n) => rowId(document, table.no, lineAt(n))), role: "data" } }, hints);
+      // 앞서 알렸고 아직 답하지 않은 것은, 세부 줄이 하나라도 남아 있으면 금액이 달라졌어도 계속 알린다.
+      const heads = new Map([...earlier.flatMap((e) => e.sums).filter((s) => isAdded(s.y) && !isKnownLine(s.y) && s.parts.some(isAdded)), ...noticed.sums].map((s) => [s.y, s]));
+      const sums = [...heads.values()].sort((a, b) => a.y - b.y);
+      const twins = [...noticed.twins];
+      for (const list of earlier.flatMap((e) => e.twins.map((t) => t.filter(isAdded))))
+        if (list.length > 1 && !list.some((y) => isKnownLine(y) || twins.some((t) => t.includes(y)))) twins.push(list);
+      twins.sort((a, b) => a[0]! - b[0]!);
+
+      const namesOf = (list: number[]) => listOf(list.map(nameOf));
+      const hint = (kind: IssueKind, title: string, detail: string, list: number[]) => {
+        const places = list.slice(0, 3).map((y) => place(y, null, rowIndexes[indexOf.get(y)!]));
+        report(kind, title, detail, places, { decision: { rows: list.map((y) => rowId(document, table.no, y)), role: "data" } }, hints);
       };
       const [first] = sums;
       if (first) {
-        const where = `바로 ${first.parts[0]! > first.at ? "아래" : "위"} ${first.parts.length}줄의`;
-        const equals = sums.slice(0, 3).map(({ at, parts, column }) => {
-          const x = summed[column]!;
-          return `${nameOf(lineAt(at))} 줄의 ${mine[x]!.label} ${formatWon(amountAt(at, x)!)}은 ${namesOf(parts)}을 더한 값입니다.`;
-        });
+        const where = `바로 ${first.parts[0]! > first.y ? "아래" : "위"} ${first.parts.length}줄의`;
+        const isPast = (s: LineFindings["sums"][number]) => !s.parts.every(isAdded);
+        const equals = sums
+          .slice(0, 3)
+          .map((s) => `${nameOf(s.y)} 줄의 ${mine[s.x]!.label} ${formatWon(amountAt(s.y, s.x)!)}은 ${isPast(s) ? "직접 정하기 전에 " : ""}${namesOf(s.parts)}을 더한 값${isPast(s) ? "이었습니다" : "입니다"}.`);
         hint(
           "repeat",
-          `${namesOf(sums.map((s) => s.at))}이 ${sums.length === 1 ? where : "저마다 이어진 줄의"} 합과 같습니다`,
+          `${namesOf(sums.map((s) => s.y))}이 ${sums.length === 1 ? where : "저마다 이어진 줄의"} 합과 ${sums.some(isPast) ? "같았습니다" : "같습니다"}`,
           `${equals.join(" ")} 묶음 제목이면 같은 돈이 두 번 더해져 있으니 빼 주세요. 우연히 같은 금액이면 그대로 두면 됩니다.`,
-          sums.map((s) => s.at),
+          sums.map((s) => s.y),
         );
       }
       if (twins.length > 0)
         hint(
           "twins",
           `${namesOf(twins[0]!)}의 금액이 같습니다${twins.length > 1 ? `. 이런 곳이 ${twins.length}군데입니다` : ""}`,
-          "제목과 그 내역을 이어 적은 것이면 같은 돈이 두 번 더해져 있으니 앞줄을 빼 주세요. 서로 다른 자료면 그대로 두면 됩니다.",
+          "같은 줄을 두 번 적었거나 제목과 그 내역을 이어 적은 것이면 같은 돈이 두 번 더해져 있으니 앞줄을 빼 주세요. 서로 다른 자료면 그대로 두면 됩니다.",
           twins.map((t) => t[0]!),
         );
     }
@@ -890,6 +1083,11 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
       });
     }
 
+    /** 문서에 적힌 합계가 더하기로 한 줄을 모두 더한 값과 같은지 */
+    function isWhollyStated(checks: StatedCheck[]): boolean {
+      return checks.some((c) => c.result === "same" && c.label.kind === "total" && c.covers.length === dataLines.length);
+    }
+
     /** 표를 가로지르는 줄은 자료로 넣을 칸이 없다. 금액이 적혀 있으면 합계는 견주고, 아니면 사람에게 알린다. 맞는 합계가 있었는지 돌려준다. */
     function checkAsides(): boolean {
       let isStated = false;
@@ -922,13 +1120,18 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
      */
     function findUncovered(checks: StatedCheck[]): Set<number> {
       const isPlainTotal = (c: StatedCheck) => c.label.kind === "total" && !c.label.compound;
-      if (!checks.some((c) => isPlainTotal(c) && c.result === "same") || checks.some((c) => c.result !== "same")) return new Set();
-      const covered = new Set(checks.flatMap((c) => c.covers));
-      const missing = verdicts.flatMap((v, i) => (v.role === "data" && v.reason !== "user" && !covered.has(i) ? [i] : []));
+      const isOpen = (i: number) => verdicts[i]!.role === "data" && verdicts[i]!.reason !== "user";
+      if (checks.some((c) => isPlainTotal(c) && c.result === "same") && checks.every((c) => c.result === "same")) {
+        const covered = new Set(checks.flatMap((c) => c.covers));
+        noticed.uncovered.push(...lines.data.filter((_, i) => isOpen(i) && !covered.has(i)));
+      }
+      // 다른 줄을 빼서 적힌 합계와 견줄 수 없게 되어도, 앞서 물은 줄은 계속 묻는다.
+      const kept = isWhollyStated(checks) ? [] : earlier.flatMap((e) => e.uncovered).filter((y) => isOpen(indexOf.get(y)!));
+      const missing = [...new Set([...noticed.uncovered, ...kept])].sort((a, b) => a - b).map((y) => indexOf.get(y)!);
       if (missing.length === 0) return new Set();
       const ys = missing.map((i) => lines.data[i]!);
       const [stated] = checks.filter(isPlainTotal).slice(-1);
-      const x = mine.findIndex((c, n) => c.summed && numberAt(lines.data[stated!.index]!, n).state === "number");
+      const x = stated ? mine.findIndex((c, n) => c.summed && numberAt(lines.data[stated.index]!, n).state === "number") : -1;
       const sum = x < 0 ? "" : `적힌 합계는 ${amountOf(lines.data[stated!.index]!)}, 모은 줄의 합은 ${formatWon(dataLines.reduce((s, y) => s + BigInt(numberAt(y, x).value ?? 0), 0n))}입니다. `;
       report(
         "uncovered",
@@ -1061,13 +1264,14 @@ function gather(sources: SourceDocument[], choices: Choices, repeats: TableRepea
         if (result.has(key)) continue;
         // 기준 표를 사용자가 뺐으면 다른 표에도 있는 열만 남긴다.
         if (layout === from && !layouts.some((l) => l.headings.some((h) => h.key === key))) continue;
-        const kind = kinds?.[key] ?? guessKind(key, textsIn(layouts, key));
-        result.set(key, { key, label, kind, summed: kind === "money" && !isNamed(key, UNIT_PRICE_NAME), expected: layout === from });
+        const known = before.columns.get(key);
+        const kind = known?.kind ?? kinds?.[key] ?? guessKind(key, textsIn(layouts, key));
+        result.set(key, { key, label, kind, summed: known?.summed ?? (kind === "money" && !isNamed(key, UNIT_PRICE_NAME)), expected: layout === from });
       }
     const list = [...result.values()];
     // '가격', '단위금액'은 수량이나 금액 열이 따로 있으면 단가이고, 혼자 있으면 그 자체가 금액이다.
     for (const column of list)
-      if (isNamed(column.key, PRICE_NAME)) column.summed &&= !list.some((c) => c !== column && c.kind !== "text");
+      if (!before.columns.has(column.key) && isNamed(column.key, PRICE_NAME)) column.summed &&= !list.some((c) => c !== column && c.kind !== "text");
     return list;
   }
 }

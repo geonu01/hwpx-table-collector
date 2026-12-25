@@ -59,7 +59,7 @@ export function findRepeats(columns: (bigint | null)[][], known: (row: number) =
   return { sums: sums.sort((a, b) => a.at - b.at), twins: twins.sort((a, b) => a[0]! - b[0]!) };
 }
 
-/** 표 하나에서 더하기로 한 줄마다 금액 열의 값 */
+/** 표 하나에서 더하기로 한 줄마다 금액 열의 값. 사용자가 뺀 표는 넣지 않는다. */
 export interface TableAmounts {
   no: number;
   rows: (bigint | null)[][];
@@ -84,14 +84,13 @@ export interface RepeatedTable {
  * 한 문서에서 합이 같은 표를 찾는다. 총괄표 아래에 세부표를 붙이거나, 같은 예산을 재원별과 사업별로 두 번 적은 문서다.
  * 줄이 적은 표부터 보고, 찾은 표는 빼고 나머지를 본다. 그래야 세 표가 같은 돈이어도 하나는 남는다.
  */
-export function findRepeatedTables(tables: TableAmounts[], isOut: (no: number) => boolean): RepeatedTable[] {
+export function findRepeatedTables(tables: TableAmounts[]): RepeatedTable[] {
   const width = tables[0]?.rows[0]?.length ?? 0;
   const sums = new Map(tables.map((t) => [t, Array.from({ length: width }, (_, c) => t.rows.reduce((s, row) => s + (row[c] ?? 0n), 0n))]));
   const sumOf = (t: TableAmounts, c: number) => sums.get(t)![c]!;
   const found: RepeatedTable[] = [];
-  let pool = tables.filter((t) => !isOut(t.no));
-  // 사용자가 뺀 표는 더하지 않으므로 다른 표의 짝이 될 수 없다.
-  for (const table of [...tables].sort((a, b) => Number(isOut(b.no)) - Number(isOut(a.no)) || a.rows.length - b.rows.length || a.no - b.no)) {
+  let pool = tables;
+  for (const table of [...tables].sort((a, b) => a.rows.length - b.rows.length || a.no - b.no)) {
     const others = pool.filter((t) => t !== table);
     const match = matchOf(table, others);
     if (!match) continue;
@@ -100,7 +99,7 @@ export function findRepeatedTables(tables: TableAmounts[], isOut: (no: number) =
     const same = match.same.map((t) => t.no);
     const evidence = evidenceOf(table, match.same, column, others);
     // 표 1 = 표 2이고 표 2 = 표 3이면 따로 묻지 않고 하나로 묻는다.
-    const chain = found.find((f) => f.same.length === 1 && [table.no, ...(same.length === 1 ? same : [])].includes(f.same[0]!) && isOut(f.tables[0]!) === isOut(table.no));
+    const chain = found.find((f) => f.same.length === 1 && [table.no, ...(same.length === 1 ? same : [])].includes(f.same[0]!));
     if (chain && chain.evidence !== "summary" && evidence !== "summary") Object.assign(chain, { tables: [...chain.tables, table.no], same });
     else found.push({ tables: [table.no], same, column, amount: sumOf(table, column), evidence });
   }
@@ -163,6 +162,8 @@ function runEnd(parts: bigint[], start: number, target: bigint): number | undefi
 export interface SplitRows {
   table: number;
   rows: number[];
+  /** rows와 같은 순서로, 그 줄을 나눠 적은 줄들 */
+  parts: { table: number; row: number }[][];
   /** 세부 내역이 적힌 표. 같은 표 안이면 table과 같다. */
   others: number[];
   column: number;
@@ -190,16 +191,22 @@ export function findSplitRows(tables: TableAmounts[], isStated: (no: number) => 
       const others = lists.filter((l) => l !== list && l.amounts.length > 0);
       const match = intoTables(list, others) ?? intoPart(list, others) ?? (isStated(list.no) ? undefined : withinTable(list));
       if (!match) continue;
-      const { heads, others: where } = match;
+      const { heads, others: where, from } = match;
       const isWhole = where[0] === list.no || heads.length * 2 >= list.lines.length;
-      found.push({ table: list.no, rows: heads.map((i) => list.lines[i]!), others: where, column, isLikely: heads.length > 1 && isWhole });
+      // 찾을 때와 같이 앞에서부터 차례대로 나누면 줄마다 어느 줄들로 나뉘었는지 나온다.
+      const pieces = lists.filter((l) => where.includes(l.no)).flatMap((l) => l.lines.map((row, i) => ({ table: l.no, row, amount: l.amounts[i]! }))).slice(from);
+      const amounts = pieces.map((p) => p.amount);
+      let at = 0;
+      const parts = heads.map((i) => pieces.slice(at, (at = runEnd(amounts, at, list.amounts[i]!)!)).map(({ table, row }) => ({ table, row })));
+      found.push({ table: list.no, rows: heads.map((i) => list.lines[i]!), parts, others: where, column, isLikely: heads.length > 1 && isWhole });
     }
   }
   return found;
 }
 
 type List = { no: number; amounts: bigint[] };
-type Match = { heads: number[]; others: number[] };
+/** from: 나눠 적은 줄이 others의 몇 번째 줄부터 시작하는지 */
+type Match = { heads: number[]; others: number[]; from: number };
 
 function intoTables({ amounts }: List, others: List[]): Match | undefined {
   const parts = others.flatMap((l) => l.amounts);
@@ -224,7 +231,7 @@ function intoTables({ amounts }: List, others: List[]): Match | undefined {
     for (const [end, heads] of reached) {
       const last = edges.get(end);
       // 줄마다 하나씩 짝지어지면 나눈 것이 아니다. 금액이 같은 두 줄은 흔하다.
-      if (last !== undefined && end - start > heads.length && heads.length > (best?.heads.length ?? 0)) best = { heads, others: others.slice(first, last).map((l) => l.no) };
+      if (last !== undefined && end - start > heads.length && heads.length > (best?.heads.length ?? 0)) best = { heads, others: others.slice(first, last).map((l) => l.no), from: 0 };
     }
   }
   return best;
@@ -235,7 +242,7 @@ function intoPart({ amounts }: List, others: List[]): Match | undefined {
   for (const { no, amounts: parts } of others)
     for (let start = 0; start + amounts.length < parts.length; start++) {
       const end = splitFrom(amounts, parts, start);
-      if (end !== undefined && end - start > amounts.length) return { heads: amounts.map((_, i) => i), others: [no] };
+      if (end !== undefined && end - start > amounts.length) return { heads: amounts.map((_, i) => i), others: [no], from: start };
     }
   return undefined;
 }
@@ -248,8 +255,8 @@ function withinTable({ no, amounts }: List): Match | undefined {
     sum += amounts[cut - 1]!;
     if (sum * 2n !== total) continue;
     const [front, back] = [amounts.slice(0, cut), amounts.slice(cut)];
-    if (isSplitInto(front, back)) return { heads: all.slice(0, cut), others: [no] };
-    if (isSplitInto(back, front)) return { heads: all.slice(cut), others: [no] };
+    if (isSplitInto(front, back)) return { heads: all.slice(0, cut), others: [no], from: cut };
+    if (isSplitInto(back, front)) return { heads: all.slice(cut), others: [no], from: 0 };
   }
   return undefined;
 }

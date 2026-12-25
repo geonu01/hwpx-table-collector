@@ -13,10 +13,16 @@ interface Props {
   onDecide: (issue: Issue, role: Role) => void;
 }
 
-/** 단추에 적을 말. 표를 통째로 물을 때는 어느 표를 빼는지 적는다. */
-function choicesOf({ kind, decision }: Issue): [Role, string][] {
-  if (decision?.tables) return [["data", "모두 더하기"], ["total", `${decision.tables.map((no) => `표 ${no}`).join(", ")} 빼기`]];
-  return [["data", "자료로 넣기"], ["total", kind === "uncovered" ? "빼기" : "합계로 보고 빼기"]];
+/** 줄을 뺄 때 단추에 적을 말. 합계인지 물은 것이 아니면 합계로 본다고 적지 않는다. */
+const REMOVE: Partial<Record<Issue["kind"], string>> = { uncovered: "빼기", twins: "앞줄 빼기", row: "이 줄 빼기" };
+
+/** 단추에 적을 말. 표를 통째로 물을 때는 어느 표를 더하고 빼는지 적는다. */
+function choicesOf({ kind, decision, places }: Issue, { documents }: Collection): [Role, string][] {
+  if (!decision?.tables) return [["data", "자료로 넣기"], ["total", REMOVE[kind] ?? "합계로 보고 빼기"]];
+  const names = decision.tables.map((no) => `표 ${no}`).join(", ");
+  // 함께 견준 표 가운데 뺀 것이 있으면, 이 표를 더해도 모두 더하는 것이 아니다.
+  const isAll = places.every(({ document, table }) => decision.tables!.includes(table!) || documents[document]!.tables.some((t) => t.no === table && t.included));
+  return [["data", isAll ? "모두 더하기" : `${names} 더하기`], ["total", `${names} 빼기`]];
 }
 
 export function IssueList({ collection, sources, selected, onSelect, onDecide }: Props) {
@@ -53,7 +59,7 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
       {issues.length === 0 ? (
         <p className="empty">
           {hints.length > 0
-            ? "꼭 확인할 곳은 찾지 못했습니다. 아래는 우연일 수도 있으니 보고 정해 주세요."
+            ? "꼭 확인할 곳은 찾지 못했습니다. 아래는 총액에 영향을 주니 보고 정해 주세요."
             : "정해 둔 규칙으로 찾은 곳은 없습니다. 규칙에 없는 잘못은 찾지 못하니, 쓰기 전에 줄 수와 합계를 원본과 견줘 보세요."}
         </p>
       ) : (
@@ -61,7 +67,7 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
       )}
       {hints.length > 0 && (
         <>
-          <h2 className="issue-group">두 번 더했는지 볼 곳</h2>
+          <h2 className="issue-group">총액에서 볼 곳</h2>
           <ol className="issue-list" data-quiet="true">
             {hints.map(item)}
           </ol>
@@ -90,7 +96,7 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
             <p>{detail}</p>
             {decision && (
               <div className="decision" role="group" aria-label={decision.tables ? "이 표를 어떻게 할까요" : decision.rows.length > 1 ? "이 줄들을 어떻게 할까요" : "이 줄을 어떻게 할까요"}>
-                {choicesOf(issue).map(([role, label]) => (
+                {choicesOf(issue, collection).map(([role, label]) => (
                   <button key={role} type="button" aria-pressed={decision.role === role} onClick={() => onDecide(issue, role)}>
                     {label}
                   </button>

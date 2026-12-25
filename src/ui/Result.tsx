@@ -39,6 +39,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
   const repeats = [...open, ...hints].filter((i) => i.kind === "repeat" || i.kind === "repeated-table");
   const countOf = (role: Role) => repeats.reduce((n, { decision }) => (decision?.role === role ? n + (decision.tables ?? decision.rows).length : n), 0);
   const twins = hints.find((i) => i.kind === "twins");
+  const instead = hints.find((i) => i.kind === "instead");
   // 표는 찾았는데 사용자가 모두 뺀 것과, 모을 표가 없는 것은 다르다.
   const isEmptied = rows.length === 0 && documents.some((d) => d.tables.some((t) => t.included || t.suggested));
   const isDecided = Object.keys({ ...choices.rows, ...choices.tables }).length > 0;
@@ -114,6 +115,13 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
             {undecided > 0 && <dd className="figure-note">합계인지 확인할 줄 {undecided}개</dd>}
             {uncovered > 0 && <dd className="figure-note">적힌 합계에 없는 줄 {uncovered}개를 더한 값</dd>}
             {countOf("total") > 0 && <dd className="figure-note">총괄표로 보고 뺀 표 {countOf("total")}개</dd>}
+            {instead && (
+              <dd className="figure-note">
+                <button type="button" className="text-button" onClick={() => show(instead.id)}>
+                  뺀 세부표 대신 총괄표를 더한 값
+                </button>
+              </dd>
+            )}
             {countOf("data") > 0 && (
               <dd className="figure-note">
                 <button type="button" className="text-button" onClick={() => show(repeats.find((i) => i.decision?.role === "data")!.id)}>

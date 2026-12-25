@@ -34,11 +34,9 @@ export interface RowFacts {
   side: (bigint | null)[];
   /** main 열에 숫자로 읽지 못한 값이 있는지 */
   unread: boolean;
-  /** 사용자가 직접 정한 것 */
-  fixed?: Role;
 }
 
-export type Reason = "plain" | "label" | "mixed" | "compound" | "same" | "above" | "below" | "size" | "near" | "name" | "shape" | "group" | "user";
+export type Reason = "plain" | "label" | "mixed" | "compound" | "same" | "above" | "below" | "size" | "near" | "name" | "shape" | "group";
 
 export interface Verdict {
   role: Role;
@@ -144,10 +142,9 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
   // 짝 가운데 한 줄을 이미 물었으면 다시 묻지 않는다.
   for (const pair of pairs) if (pair.every((i) => verdicts[i]!.reason === "plain")) for (const i of pair.slice(0, -1)) verdicts[i] = { role: "data", ask: true, reason: "group" };
   settleWithStated(rows, verdicts);
-  return verdicts.map((v, i) => (v.role === "total" && !rows[i]!.label && v.reason !== "user" ? { ...v, ask: true } : v));
+  return verdicts.map((v, i) => (v.role === "total" && !rows[i]!.label ? { ...v, ask: true } : v));
 
   function judge(row: RowFacts, i: number): Verdict {
-    if (row.fixed) return { role: row.fixed, ask: false, reason: "user" };
     const following = rows.slice(i + 1);
     const isLast = following.every((r) => r.label);
     const above = [before, since].find((t) => t.matches(row));
@@ -209,7 +206,7 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
  * 구별할 수 없다. 합계 뒤에 줄이 더 있으면 합계를 적은 뒤에 자료를 더한 표일 수 있다.
  */
 function settleWithStated(rows: RowFacts[], verdicts: Verdict[]): void {
-  const stated = rows.flatMap((row, i) => (row.label?.kind === "total" && !row.label.compound && verdicts[i]!.role === "total" && !row.fixed ? [i] : []));
+  const stated = rows.flatMap((row, i) => (row.label?.kind === "total" && !row.label.compound && verdicts[i]!.role === "total" ? [i] : []));
   if (stated.length === 0) return;
   const doubtful = verdicts.flatMap((v, i) => (v.ask ? [i] : []));
   const sameAmount = (a: number, b: number) => rows[a]!.main.every((v, i) => v === rows[b]!.main[i]);

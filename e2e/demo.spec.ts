@@ -205,6 +205,32 @@ test("총괄표와 세부표를 함께 적은 문서는 한 번만 더하고, �
   await expect(issue).toContainText("표 1은 직접 정했습니다");
   await issue.getByRole("button", { name: "표 1 빼기" }).click();
   await expect(figure).toContainText("5,000,000원");
+
+  // 두 번 적힌 줄을 빼면 총액은 그 줄의 금액만큼만 줄고, 빠져 있던 총괄표는 돌아오지 않는다.
+  const head = ["품명", "수량", "단가", "금액"];
+  const parts = [head, ["사무용품", "1식", "500,000", "500,000"], ["가구", "1식", "800,000", "800,000"]];
+  const items = [head, ["펜", "10", "10,000", "100,000"], ["펜", "10", "10,000", "100,000"], ["종이", "10", "30,000", "300,000"], ["책상", "2", "250,000", "500,000"], ["의자", "3", "100,000", "300,000"]];
+  await page.locator("input[type=file]").setInputFiles({ name: "구매.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(parts)) + inParagraph(simpleTable(items)))) });
+  await expect(figure).toContainText("1,300,000원");
+  await figure.getByRole("button", { name: "금액이 같은 이웃 줄도 모두 더한 값" }).click();
+  await issue.getByRole("button", { name: "앞줄 빼기" }).click();
+  await expect(figure).toContainText("1,200,000원");
+  await expect(figure).toContainText("총괄표로 보고 뺀 표 1개");
+  await expect(issue).toContainText("'펜' 줄은 직접 정했습니다");
+  await expect(issue.getByRole("button", { name: "이 줄 빼기" })).toHaveAttribute("aria-pressed", "true");
+  const { sheets } = await downloadExcel(page);
+  expect(sheets[0]!.data).toHaveLength(5);
+  await issue.getByRole("button", { name: "자료로 넣기" }).click();
+  await expect(figure).toContainText("1,300,000원");
+
+  // 세부표를 끄면 총괄표를 대신 더하고, 그 사실을 총액 옆에서 알린다.
+  await page.locator(".document-row", { hasText: "구매" }).click();
+  await page.locator(".table-choice", { hasText: "표 2" }).getByRole("checkbox").uncheck();
+  await expect(figure).toContainText("1,300,000원");
+  await expect(figure).not.toContainText("총괄표로 보고 뺀 표");
+  await figure.getByRole("button", { name: "뺀 세부표 대신 총괄표를 더한 값" }).click();
+  await expect(issue).toContainText("표 2를 빼서 총괄표인 표 1을 대신 더했습니다");
+  await expect(issue.getByRole("button", { name: "표 1 더하기" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("줄을 모두 빼면 표를 못 찾은 것이 아니라 모은 줄이 없다고 알린다", async ({ page }) => {
