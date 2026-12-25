@@ -55,7 +55,7 @@ export function Start({ progress, error, onSample, onPick }: Props) {
             {error}
           </p>
         )}
-        <p className="hint">HWPX 파일을 이 화면에 끌어다 놓아도 됩니다. 한 번에 {MAX_FILES}개까지 읽습니다.</p>
+        <p className="hint">HWPX 파일을 이 화면에 끌어다 놓아도 됩니다. 한 번에 {MAX_FILES}개까지 읽습니다. 예전 .hwp 파일은 한글에서 HWPX로 저장한 뒤 넣어 주세요.</p>
 
         <dl className="scope">
           <div>
