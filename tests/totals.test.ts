@@ -160,6 +160,19 @@ describe("적힌 합계와 총액이 다르면 알린다", () => {
     expect(open(await run(rows("1,600,000"))).map((i) => i.kind)).toEqual(["total"]);
   });
 
+  test("금액에 읽지 못한 칸이 있으면 수량이 맞아도 같다고 적지 않는다", async () => {
+    const c = await run([HEAD, ["책상", "2", "미정"], ["의자", "3", "500,000"], ["합계", "5", "1,500,000"]]);
+    expect(notes(c)).not.toMatch(/줄의 합이 같습니다/);
+  });
+
+  test("표를 가로지르는 줄에 적힌 금액도 말없이 지나치지 않는다", async () => {
+    const across = (text: string) => run([...two, [{ text, w: 3 }]]);
+    expect(open(await across("합계금액: 1,500,000원"))).toEqual([]);
+    expect(open(await across("합계금액: 1,650,000원 (VAT 포함)")).map((i) => i.kind)).toEqual(["total"]);
+    expect(open(await across("배송비 3,000원 별도")).map((i) => i.kind)).toEqual(["content"]);
+    expect(open(await across("※ 2027. 1. 4.까지 납품"))).toEqual([]);
+  });
+
   test("누계가 줄의 합과 다르면 알린다", async () => {
     const wrong = await run([["월", "금액"], ["1월", "1,000"], ["2월", "2,000"], ["누계", "9,000"]]);
     expect([total(wrong), open(wrong).map((i) => i.kind)]).toEqual([3000, ["total"]]);

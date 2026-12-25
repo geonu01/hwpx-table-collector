@@ -289,11 +289,11 @@ function readNumber(cell: Cell | undefined, x: number, y: number, mine: Column[]
 
 /** 본문 줄을 자료 후보, 빈 줄, 되풀이된 머리글, 표를 가로지르는 안내 글로 나눈다. */
 function sortLines({ table, grid, headings, bodyStart }: Layout, mine: Column[]) {
-  const lines = { data: [] as number[], blank: 0, repeated: 0, asides: [] as string[] };
+  const lines = { data: [] as number[], blank: 0, repeated: 0, asides: [] as { y: number; text: string }[] };
   for (let y = bodyStart; y < table.height; y++) {
     const filled = grid[y]!.map((cell, x) => ({ cell, x })).filter(({ cell }) => cell?.text);
     if (filled.every(({ x }) => LINE_NUMBER_NAME.test(mine[x]!.key))) lines.blank += 1;
-    else if (table.width > 2 && filled[0]!.cell!.w === table.width) lines.asides.push(filled[0]!.cell!.text);
+    else if (table.width > 2 && filled[0]!.cell!.w === table.width) lines.asides.push({ y, text: filled[0]!.cell!.text });
     // 쪽이 바뀌며 머리글이 되풀이되는 표가 있다.
     else if (filled.length > 1 && filled.every(({ cell, x }) => compact(removeUnit(cell!.text)) === headings[x]!.key)) lines.repeated += 1;
     else lines.data.push(y);
@@ -541,6 +541,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     const uncovered = findUncovered(checks);
     askAboutTotals(uncovered);
     noteTotals(checks);
+    checkAsides();
     noteLines();
 
     if (bareNumbers > 0) {
@@ -672,6 +673,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
         const { label } = facts[i]!;
         if (!label || verdicts[i]!.role !== "total" || verdicts[i]!.reason === "user") return [];
         const check: StatedCheck = { index: i, label, result: "unknown", covers: [] };
+        let isPartial = false;
         const isData = (n: number) => verdicts[n]!.role === "data";
         const between = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, n) => from + n).filter(isData);
         const whole = between(0, verdicts.length);
@@ -691,7 +693,10 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
           const sumOf = (list: number[]) => list.reduce((sum, n) => sum + valueOf(n), 0n);
           const isUnread = whole.some((n) => ["unread", "wide"].includes(numberAt(lines.data[n]!, x).state));
           // 읽지 못한 칸이 있으면 맞는지 말할 수 없다. 다만 읽은 것만 더해도 이미 넘으면 틀린 합계다.
-          if (isUnread && (stated >= sumOf(earlier) || label.kind !== "total")) return;
+          if (isUnread && (stated >= sumOf(earlier) || label.kind !== "total")) {
+            isPartial = true;
+            return;
+          }
 
           let covers = isUnread ? undefined : ranges.find((list) => list.length > 0 && sumOf(list) === stated);
           if (!covers && !isUnread && label.kind !== "total") covers = endingRun(earlier, valueOf, stated);
@@ -712,8 +717,31 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
             { decision: { rows: [rowId(document, table.no, y)], role: "total" } },
           );
         });
+        // 견주지 못한 열이 하나라도 있으면 나머지가 같아도 같다고 하지 않는다.
+        if (isPartial && check.result === "same") check.result = "unknown";
         return [check];
       });
+    }
+
+    /** 표를 가로지르는 줄은 자료로 넣을 칸이 없다. 금액이 적혀 있으면 합계는 견주고, 아니면 사람에게 알린다. */
+    function checkAsides(): void {
+      const x = mine.findIndex((c) => c.summed);
+      for (const { y, text } of lines.asides) {
+        const amounts = text.match(/[-△]?\d{1,3}(?:,\d{3})+|\d+(?=\s*[천만억]?\s*원)/g) ?? [];
+        if (amounts.length === 0 || x < 0) continue;
+        const isTotal = totalLabel(text.replace(/[(（].*$/s, ""))?.kind === "total";
+        const written = isTotal && amounts.length === 1 ? parseWon(/[-△]?\d[\d,]*\s*(?:십만|백만|천만|천|만|억)?\s*원?/.exec(text.slice(text.indexOf(amounts[0]!)))![0], units[x]) : null;
+        const sum = dataLines.reduce((s, line) => s + BigInt(numberAt(line, x).value ?? 0), 0n);
+        if (written !== null && BigInt(written) === sum) continue;
+        report(
+          isTotal ? "total" : "content",
+          isTotal ? "적힌 합계가 줄의 합과 다릅니다" : "표를 가로지르는 줄에 금액이 적혀 있습니다",
+          isTotal
+            ? `'${clip(text)}'이라고 적혀 있고, 줄을 더하면 ${formatWon(sum)}입니다.`
+            : `'${clip(text)}'은 칸이 나뉘어 있지 않아 모으지 않았습니다. 더해야 하는 금액인지 확인하세요.`,
+          [place(y, null)],
+        );
+      }
     }
 
     /**
@@ -759,7 +787,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
       if (lines.blank > 0) doc.notes.push(`빈 줄 ${lines.blank}개는 뺐습니다`);
       if (lines.repeated > 0) doc.notes.push(`되풀이된 머리글 ${lines.repeated}줄은 뺐습니다`);
       if (lines.asides.length > 0)
-        doc.notes.push(`표를 가로지르는 글은 모으지 않았습니다: ${quote(lines.asides.slice(0, 3).map((t) => clip(t, 30)))}${lines.asides.length > 3 ? ` 등 ${lines.asides.length}줄` : ""}`);
+        doc.notes.push(`표를 가로지르는 글은 모으지 않았습니다: ${quote(lines.asides.slice(0, 3).map(({ text }) => clip(text, 30)))}${lines.asides.length > 3 ? ` 등 ${lines.asides.length}줄` : ""}`);
       if (dataLines.length === 0)
         report(
           "shape",
