@@ -668,6 +668,9 @@ h1:focus {
   font-weight: 400;
   text-align: right;
 }
+.figure-note .text-button {
+  font-size: inherit;
+}
 .summary-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1050,9 +1053,19 @@ h1:focus {
   margin-top: 2px;
   color: var(--text-3);
 }
-.issue[data-settled="true"] .issue-title {
+.issue[data-settled="true"] .issue-title,
+.issue-list[data-quiet="true"] .issue-title {
   color: var(--text-2);
   font-weight: 400;
+}
+/* 우연일 수도 있는 곳은 번호까지 옅게 두어 확인할 곳과 헷갈리지 않게 한다. */
+.issue-list[data-quiet="true"] .issue-number {
+  background: var(--raised);
+  color: var(--text-2);
+}
+.issue-group {
+  padding: 24px 20px 8px;
+  font-size: 15px;
 }
 /* 지금 어떻게 처리했는지가 눌린 단추로 보인다. */
 .decision {

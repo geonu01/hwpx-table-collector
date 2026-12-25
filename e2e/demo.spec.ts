@@ -167,6 +167,57 @@ test("합계를 적은 뒤에 더한 줄은 넣어 두고 알리며, 그 자리�
   await expect(figure).not.toContainText("더한 값");
 });
 
+test("다른 줄의 합과 같은 줄은 총액 옆에서 알리고, 눌러서 그 자리에서 뺄 수 있다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const rows = [["사업", "사업비", "국비"], ["도로 정비", "7,000,000", "4,200,000"], ["1공구", "3,000,000", "1,800,000"], ["2공구", "4,000,000", "2,400,000"], ["공원 조성", "3,000,000", "1,800,000"]];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "재원표.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
+
+  const figure = page.locator(".figure");
+  const issue = page.locator(".issue[data-open=true]");
+  await expect(page.locator("#issues-title")).toContainText("확인할 곳 0");
+  await expect(issue).toHaveCount(0);
+  await figure.getByRole("button", { name: "두 번 더했는지 볼 곳 1군데" }).click();
+  await expect(issue).toContainText("'도로 정비' 줄이 바로 아래 2줄의 합과 같습니다");
+  await expect(page.locator(".data tr[data-selected=true]")).toContainText("도로 정비");
+  await issue.getByRole("button", { name: "합계로 보고 빼기" }).click();
+  await expect(figure).not.toContainText("볼 곳");
+  await expect(page.locator(".data tbody tr")).toHaveCount(3);
+  await expect(issue).toContainText("직접 정했습니다");
+});
+
+test("총괄표와 세부표를 함께 적은 문서는 한 번만 더하고, 표를 다시 넣을 수 있다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const summary = [["구분", "예산액"], ["인건비", "3,000,000"], ["운영비", "2,000,000"], ["합계", "5,000,000"]];
+  const detail = [["구분", "산출근거", "예산액"], ["급여", "1명", "2,500,000"], ["수당", "5회", "500,000"], ["임차료", "1개월", "1,200,000"], ["통신비", "8대", "800,000"], ["합계", "", "5,000,000"]];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "예산안.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(summary)) + inParagraph(simpleTable(detail)))) });
+
+  const figure = page.locator(".figure");
+  const issue = page.locator(".issue[data-open=true]");
+  await expect(figure).toContainText("5,000,000원");
+  await expect(figure).toContainText("총괄표로 보고 뺀 표 1개");
+  await expect(issue).toContainText("표 1을 총괄표로 보고 뺐습니다");
+  await expect(issue.locator("figcaption")).toHaveText(["원본 · 예산안.hwpx · 표 1", "원본 · 예산안.hwpx · 표 2"]);
+  await issue.getByRole("button", { name: "모두 더하기" }).click();
+  await expect(figure).toContainText("10,000,000원");
+  await expect(issue).toContainText("표 1은 직접 정했습니다");
+  await issue.getByRole("button", { name: "표 1 빼기" }).click();
+  await expect(figure).toContainText("5,000,000원");
+});
+
+test("줄을 모두 빼면 표를 못 찾은 것이 아니라 모은 줄이 없다고 알린다", async ({ page }) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const rows = [["지점", "금액"], ["강남 합계", "1,000,000"], ["서초 합계", "2,000,000"]];
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles({ name: "지점.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
+  await page.locator(".issue[data-open=true]").getByRole("button", { name: "합계로 보고 빼기" }).click();
+  await expect(resultTitle(page)).toHaveText("모은 줄이 없습니다");
+  await expect(page.locator(".summary-text")).toContainText("다시 넣을 수 있습니다");
+  await page.locator(".issue[data-open=true]").getByRole("button", { name: "자료로 넣기" }).click();
+  await expect(resultTitle(page)).toHaveText("문서 1개에서 1줄을 모았습니다");
+});
+
 test("찾은 곳이 없어도 그대로 써도 된다고 말하지 않는다", async ({ page }) => {
   await page.goto("./");
   await page.locator("input[type=file]").setInputFiles({ name: "총무팀.hwpx", mimeType: "application/zip", buffer: readFileSync("samples/비품신청서_총무팀.hwpx") });

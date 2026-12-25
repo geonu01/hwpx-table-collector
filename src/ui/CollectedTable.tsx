@@ -20,7 +20,7 @@ interface Props {
 const PAGE = 300;
 
 export function CollectedTable({ collection, sources, selectedIssue, onlyDocument, onSelectIssue, choices, onChange }: Props) {
-  const { rows, columns, documents, issues, totals } = collection;
+  const { rows, columns, documents, issues, hints, totals } = collection;
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [settings, setSettings] = useState(false);
@@ -33,7 +33,8 @@ export function CollectedTable({ collection, sources, selectedIssue, onlyDocumen
   }, [issues]);
   const flaggedRows = useMemo(() => new Set(issues.filter((i) => !i.settled).flatMap((i) => i.places.map((p) => p.row)).filter((r) => r !== null)), [issues]);
 
-  const selectedRow = selectedIssue === null ? null : (issues[selectedIssue]?.places.find((p) => p.row !== null)?.row ?? null);
+  const selectedPlaces = [...issues, ...hints][selectedIssue ?? -1]?.places ?? [];
+  const selectedRow = selectedPlaces.find((p) => p.row !== null)?.row ?? null;
   const visible = rows.map((row, r) => ({ row, r })).filter(({ row, r }) => (onlyDocument === null || row.document === onlyDocument) && (!onlyFlagged || flaggedRows.has(r)));
   const shown = visible.slice(0, limit);
   const sum = (column: number) => visible.reduce((s, { row }) => s + BigInt(row.values[column]?.number ?? 0), 0n);
@@ -120,7 +121,7 @@ export function CollectedTable({ collection, sources, selectedIssue, onlyDocumen
               {shown.map(({ row, r }, i) => {
                 const wholeRow = flags.get(`${r}:null`);
                 return (
-                  <tr key={r} data-row={r} data-selected={issues[selectedIssue ?? -1]?.places.some((p) => p.row === r)} style={{ "--i": Math.min(i, 30) } as React.CSSProperties}>
+                  <tr key={r} data-row={r} data-selected={selectedPlaces.some((p) => p.row === r)} style={{ "--i": Math.min(i, 30) } as React.CSSProperties}>
                     <th scope="row">
                       {wholeRow ? (
                         <button type="button" className="mark-button" aria-current={wholeRow.id === selectedIssue} onClick={() => onSelectIssue(wholeRow.id)}>

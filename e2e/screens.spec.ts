@@ -47,3 +47,23 @@ test("320px 너비(1280px 화면을 400% 확대한 크기)에서도 옆으로 �
   await expect(page.locator("#result-title")).toBeVisible();
   expect(await noSideScroll(page)).toBe(true);
 });
+
+test("총액 옆의 알림과 표를 묻는 카드에도 접근성 문제와 가로 넘침이 없다", async ({ page }, info) => {
+  const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
+  const file = (name: string, ...tables: string[][][]) => ({ name, mimeType: "application/zip", buffer: Buffer.from(hwpx(tables.map((rows) => inParagraph(simpleTable(rows))).join(""))) });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("./");
+  await page.locator("input[type=file]").setInputFiles([
+    file("재원표.hwpx", [["구분", "예산액"], ["도로 정비", "7,000,000"], ["1공구", "3,000,000"], ["2공구", "4,000,000"], ["공원 조성", "900,000"], ["안내판", "150,000"], ["표지판", "150,000"]]),
+    file("예산안.hwpx", [["구분", "예산액"], ["인건비", "3,000,000"], ["운영비", "2,000,000"]], [["구분", "예산액"], ["급여", "2,500,000"], ["수당", "500,000"], ["임차료", "1,200,000"], ["통신비", "800,000"]]),
+  ]);
+  await expect(page.locator(".figure")).toContainText("총괄표로 보고 뺀 표 1개");
+  expect(await violations(page)).toEqual([]);
+  for (const name of [/두 번 더했는지 볼 곳/, /금액이 같은 이웃 줄/]) {
+    await page.locator(".figure").getByRole("button", { name }).click();
+    if (info.project.name === "phone") await expect(page.locator(".pane-switch").getByRole("button", { name: /^확인할 곳/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".issue[data-open=true] .decision")).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    expect(await noSideScroll(page)).toBe(true);
+  }
+});
