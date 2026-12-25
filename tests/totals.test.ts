@@ -171,6 +171,27 @@ describe("여러 겹으로 묶인 예산표", () => {
     expect([total(blank), asked(blank).map(([y]) => y)]).toEqual([3000, [1, 2]]);
   });
 
+  test("우연히 합이 맞은 줄이 있어도, 표 전체를 나누는 묶음을 먼저 본다", async () => {
+    // 임차료 1,900,000은 그 아래 세 줄(600,000 + 650,000 + 650,000)의 합과도 같다.
+    const rows: Rows = [["구분", "예산액"], ["인건비", "2,500,000"], ["임차료", "1,900,000"], ["교재비", "600,000"], ["운영비", "650,000"], ["통신비", "650,000"], ["사업비", "5,100,000"], ["인쇄비", "2,450,000"], ["수당", "2,100,000"], ["교통비", "550,000"]];
+    for (const stated of [[], [["합계", "8,250,000"]]]) {
+      const c = await run([...rows, ...stated]);
+      expect(total(c)).toBe(8_250_000);
+      expect(asked(c)).toEqual([[1, "total"], [4, "total"], [6, "total"]]);
+    }
+  });
+
+  test("한 줄짜리 묶음뿐이어도 적힌 합계가 세부 줄의 합과 같으면 제목을 뺀다", async () => {
+    const c = await run([["구분", "예산"], ["교육", "1,650"], ["강사", "1,650"], ["홍보", "250"], ["현수막", "250"], ["합계", "1,900"]]);
+    expect([total(c), asked(c)]).toEqual([1900, [[1, "total"], [3, "total"]]]);
+  });
+
+  test("적힌 합계가 한 줄만 빠진 합과 같으면, 묶음처럼 보여도 자료를 빼지 않는다", async () => {
+    const c = await run([["품명", "금액"], ["책상", "12,000"], ["의자", "12,000"], ["선반", "8,000"], ["컵", "2,000"], ["조명", "10,000"], ["합계", "34,000"]]);
+    expect(total(c)).toBe(44_000);
+    expect(open(c).length).toBeGreaterThan(0);
+  });
+
   test("값이 같은 줄이 나란해도 묶음으로 볼 까닭이 없으면 묻지 않는다", async () => {
     const taxed = await run([["품명", "규격", "공급가액", "세액", "합계 금액"], ["책상", "소형", "50,000", "5,000", "55,000"], ["의자", "대형", "50,000", "5,000", "55,000"]]);
     const people = await run([["이름", "소속", "기본급", "수당"], ...["가", "나", "다", "라"].map((name) => [name, "총무", "2,000,000", "300,000"])]);
@@ -437,6 +458,32 @@ test.each([[2, 2], [3, 2], [3, 1]])("무작위로 만든 %i겹 합계(묶음마�
     if (total(c) !== truth) expect(open(c).some((i) => i.decision), `${total(c)} 실제 ${truth} ${JSON.stringify(rows)}`).toBe(true);
     if (c.documents[0]!.notes.join().includes("줄의 합이 같습니다")) expect(total(c)).toBe(truth);
   }
+}, 60_000);
+
+/** '인건비, 운영비, 사업비'처럼 묶음만 있고 전체를 묶는 줄은 없는 표. 세부 줄이 하나뿐인 묶음이 자주 섞인다. */
+test.each(["위", "아래"])("제목이 %s에 있는 무작위 묶음 표에서 총액이 말없이 틀리지 않는다", (side) => {
+  let seed = 9090;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+  let wrong = 0;
+  for (let t = 0; t < 1500; t++) {
+    const groups = Array.from({ length: between(2, 4) }, () => Array.from({ length: between(1, 4) }, () => between(1, 60) * 50_000));
+    const truth = groups.flat().reduce((a, b) => a + b, 0);
+    if (new Set(groups.flat()).size === 1) continue;
+    const rows: Rows = [["구분", "예산액"]];
+    groups.forEach((items, g) => {
+      const head = [`묶음 ${g}`, `${items.reduce((a, b) => a + b, 0)}`];
+      const details = items.map((v, i) => [`세부 ${g}-${i}`, `${v}`]);
+      rows.push(...(side === "위" ? [head, ...details] : [...details, head]));
+    });
+    if (random() < 0.5) rows.push(["합계", `${truth}`]);
+    const c = collect([{ name: "무작위.hwpx", tables: [tableFromSpec({ rows, widths: [1, 1] }, 1)], failure: null }]);
+    if (total(c) === truth) continue;
+    wrong += 1;
+    expect(open(c).some((i) => i.decision), `${total(c)} 실제 ${truth} ${JSON.stringify(rows)}`).toBe(true);
+  }
+  // 묻더라도 기본값이 자주 틀리면 쓸모가 없다. 고치기 전에는 절반이 넘었다.
+  expect(wrong).toBeLessThan(1500 * 0.05);
 }, 60_000);
 
 test.each(KINDS)("무작위 표에서도 규칙을 지킨다: %s", (kind) => {

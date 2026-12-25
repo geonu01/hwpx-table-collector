@@ -281,9 +281,9 @@ function findBundles(rows: RowFacts[], order: number[]): Bundle[][] {
           const isHead = typeof child !== "number";
           const end = isHead ? child.end : next + 1;
           const alone = isHead ? child.echoes && child.echoes + 1 : 1;
-          const echoes = !row.main.some((v) => v) ? path.echoes : path.echoes === null ? alone : 0;
+          const echoes = path.echoes === null ? alone : 0;
           const grown: Path = { sum, children: [...path.children, child], heads: path.heads + (isHead ? child.heads : 0), echoes };
-          if (main.every((v, c) => v === null || v === sum[c]) && echoes !== null && echoes <= ECHO_LIMIT) addBundle(found[at]!, { at, end, children: grown.children, heads: grown.heads + 1, echoes });
+          if (main.every((v, c) => v === null || v === sum[c]) && echoes <= ECHO_LIMIT) addBundle(found[at]!, { at, end, children: grown.children, heads: grown.heads + 1, echoes });
           const there = reached.get(end) ?? new Map<string, Path>();
           const key = `${sum.join()} ${echoes}`;
           const known = there.get(key);
@@ -302,51 +302,78 @@ function addBundle(list: Bundle[], bundle: Bundle): void {
   else if (list[same]!.heads < bundle.heads) list[same] = bundle;
 }
 
-/** 근거가 있는 묶음에 들지 않고 남는 줄이 가장 적은 해석을 고른다. */
-function chooseBundles(found: Bundle[][]): { bundles: Bundle[]; alone: number } {
-  type Best = { cost: number[]; pick: Bundle | null };
-  const isLess = (a: number[], b: number[]) => a.map((v, i) => v - b[i]!).find((d) => d !== 0)! < 0;
-  const best: Best[] = Array(found.length + 1);
-  best[found.length] = { cost: [0, 0, 0], pick: null };
-  for (let at = found.length - 1; at >= 0; at--) {
-    const [unproven, alone, heads] = best[at + 1]!.cost as [number, number, number];
-    best[at] = { cost: [unproven + 1, alone + 1, heads], pick: null };
-    for (const pick of found[at]!) {
-      const [unproven, alone, heads] = best[pick.end]!.cost as [number, number, number];
-      const cost = [unproven + (pick.echoes ? pick.end - at : 0), alone, heads - pick.heads];
-      if (isLess(cost, best[at]!.cost)) best[at] = { cost, pick };
+interface Reading {
+  order: number[];
+  bundles: Bundle[];
+  /** 어느 묶음에도 들지 않은 줄 수 */
+  alone: number;
+  /** 금액이 같은 줄끼리만 묶인 줄 수 */
+  echoed: number;
+}
+
+/**
+ * 표를 묶음으로 나누는 해석 하나를 고른다. 빈틈없이 나뉘는 해석이 있으면 그것을 먼저 쓴다.
+ * 우연히 맞은 묶음을 고르느라 남는 줄이 생기면, 묶인 표인데도 묻지 못하고 두 번 더하게 된다.
+ * 그런 해석이 없으면 금액이 같은 줄은 근거로 치지 않고 고른다.
+ */
+function chooseReading(order: number[], found: Bundle[][]): Reading {
+  const whole = choose((alone, echoed) => [alone, echoed]);
+  return whole.alone === 0 ? whole : choose((alone, echoed) => [alone + echoed, alone]);
+
+  function choose(rank: (alone: number, echoed: number) => [number, number]): Reading {
+    type Best = { alone: number; echoed: number; heads: number; pick: Bundle | null };
+    const isBetter = (a: Best, b: Best) => {
+      const [[a1, a2], [b1, b2]] = [rank(a.alone, a.echoed), rank(b.alone, b.echoed)];
+      return (a1 - b1 || a2 - b2 || b.heads - a.heads) < 0;
+    };
+    const best: Best[] = Array(found.length + 1);
+    best[found.length] = { alone: 0, echoed: 0, heads: 0, pick: null };
+    for (let at = found.length - 1; at >= 0; at--) {
+      best[at] = { ...best[at + 1]!, alone: best[at + 1]!.alone + 1, pick: null };
+      for (const pick of found[at]!) {
+        const rest = best[pick.end]!;
+        const next = { alone: rest.alone, echoed: rest.echoed + (pick.echoes ? pick.end - at : 0), heads: rest.heads + pick.heads, pick };
+        if (isBetter(next, best[at]!)) best[at] = next;
+      }
     }
+    const bundles: Bundle[] = [];
+    for (let at = 0; at < found.length; at = best[at]!.pick?.end ?? at + 1) if (best[at]!.pick) bundles.push(best[at]!.pick!);
+    return { order, bundles, alone: best[0]!.alone, echoed: best[0]!.echoed };
   }
-  const bundles: Bundle[] = [];
-  for (let at = 0; at < found.length; at = best[at]!.pick?.end ?? at + 1) if (best[at]!.pick) bundles.push(best[at]!.pick!);
-  return { bundles, alone: best[0]!.cost[1]! };
 }
 
 /**
  * 찾은 묶음 가운데 우연한 일치가 아닐 만한 것만 고른다.
- * 표 전체가 여러 묶음으로 빈틈없이 나뉘거나, 서로 상관없는 금액 열이 함께 맞거나, 줄의 모양까지 다르면 근거가 충분하다.
- * 바깥 묶음을 믿으면 안쪽 묶음도 믿는다. 안쪽 제목을 한 번만 세어야 바깥 합이 맞기 때문이다.
+ * 표 전체가 여러 묶음으로 빈틈없이 나뉘거나, 묶음의 세부 줄만 더한 값이 적힌 합계와 같거나, 서로 상관없는 금액 열이
+ * 함께 맞거나, 줄의 모양까지 다르면 근거가 충분하다. 바깥 묶음을 믿으면 안쪽 묶음도 믿는다. 안쪽 제목을 한 번만 세어야
+ * 바깥 합이 맞기 때문이다.
  */
 function findGroups(rows: RowFacts[]): { groups: Map<number, Role>; pairs: number[][] } {
   const groups = new Map<number, Role>();
-  const plain = rows.flatMap((row, i) => (row.label || row.fixed ? [] : [i]));
+  // 금액이 없는 줄은 합에 영향을 주지 않으므로 빼고 본다.
+  const plain = rows.flatMap((row, i) => (row.label || (!row.unread && !row.main.some((v) => v)) ? [] : [i]));
   if (plain.length < 2 || plain.length > GROUP_LIMIT) return { groups, pairs: [] };
   // 묶는 줄이 위에 있는 표와 아래에 있는 표가 있다. 아래에 있으면 거꾸로 훑는다.
-  const [down, up] = [plain, [...plain].reverse()].map((order) => ({ order, ...chooseBundles(findBundles(rows, order)) }));
-  const unproven = (way: typeof down) => way!.alone + way!.bundles.reduce((sum, b) => sum + (b.echoes ? b.end - b.at : 0), 0);
-  const { order, bundles, alone } = unproven(up) < unproven(down) ? up! : down!;
-  const proven = bundles.filter((b) => !b.echoes);
-  const echoed = bundles.filter((b) => b.echoes);
-  const heads = proven.flatMap(headsIn);
-  const isWhole = alone === 0 && echoed.length === 0 && heads.length >= 2;
-  for (const bundle of proven) accept(bundle, isWhole);
+  const [down, up] = [plain, [...plain].reverse()].map((order) => chooseReading(order, findBundles(rows, order))) as [Reading, Reading];
+  const isUp = down.alone === 0 || up.alone === 0 ? up.alone < down.alone || (up.alone === down.alone && up.echoed < down.echoed) : up.alone + up.echoed < down.alone + down.echoed;
+  const { order, bundles, alone } = isUp ? up : down;
+  const heads = bundles.flatMap(headsIn).map((b) => rows[order[b.at]!]!);
+  const sum = tally(plain.map((i) => rows[i]!), rows[0]!);
+  /** 적힌 합계가 모든 줄의 합에서 이 줄들을 뺀 값과 같은지 */
+  const isStatedWithout = (left: RowFacts[]) => {
+    const { main } = tally(left, rows[0]!);
+    return !sum.unread && rows.some((row) => row.label?.kind === "total" && !row.label.compound && row.main.some((v) => v) && row.main.every((v, c) => v === null || v === sum.main[c]! - main[c]!));
+  };
+  const isWhole = alone === 0 && heads.length >= 2 && bundles.some((b) => !b.echoes);
+  const isExplained = isWhole || (heads.length > 0 && isStatedWithout(heads));
+  // 적힌 합계가 한 줄만 빠진 합과 같으면, 줄을 더하고 합계를 안 고친 표일 수 있어 빼지 않는다.
+  const isSure = isExplained && !plain.some((i) => isStatedWithout([rows[i]!]));
+  for (const bundle of bundles) if (isSure || !bundle.echoes) accept(bundle, isSure);
+  if (alone > 0 || isSure) return { groups, pairs: [] };
 
-  // 한 줄짜리 묶음은 금액이 같은 줄로 나타난다. 표의 나머지가 모두 그런 짝이면, 뺄 근거는 못 되어도 묻기는 한다.
-  const first = echoed[0];
-  const isTelling = first && (heads.length > 0 || (echoed.length === 1 ? hasUnrelatedAmounts(rows[order[first.at]!]!) : echoed.some((b) => !sameMain(b.at, first.at))));
-  if (alone > 0 || !isTelling) return { groups, pairs: [] };
-  for (const { at } of heads) if (!groups.has(order[at]!)) groups.set(order[at]!, "data");
-  return { groups, pairs: echoed.map((b) => [...headsIn(b).map((h) => order[h.at]!), ...leavesIn(b).map((n) => order[n]!)]) };
+  // 한 줄짜리 묶음은 금액이 같은 줄로 나타난다. 표가 모두 그런 짝이면, 뺄 근거는 못 되어도 묻기는 한다.
+  const isTelling = bundles.length === 1 ? hasUnrelatedAmounts(rows[order[0]!]!) : bundles.some((b) => !sameMain(b.at, 0));
+  return { groups, pairs: isTelling ? bundles.filter((b) => b.echoes).map((b) => [...headsIn(b).map((h) => order[h.at]!), ...leavesIn(b).map((n) => order[n]!)]) : [] };
 
   function accept(bundle: Bundle, isInside: boolean): void {
     const row = rows[order[bundle.at]!]!;
