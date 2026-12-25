@@ -244,6 +244,15 @@ describe("모을 표 고르기", () => {
     }
   });
 
+  test("보도자료 앞머리의 담당 부서 표를 기준 표로 삼지 않는다", async () => {
+    const [contact, items] = await documentsOf(
+      { rows: [["담당 부서", "가상국", "책임자", "과장", "내선 1"], ["", "가상과", "담당자", "주무관", "내선 2"]] },
+      { rows: [HEAD, ["1", "가", "100"]] },
+    );
+    const c = collect([{ name: "보도자료.hwpx", failure: null, tables: [contact!.tables[0]!, { ...items!.tables[0]!, no: 2 }] }]);
+    expect(c.documents[0]!.tables.map((x) => x.included)).toEqual([false, true]);
+  });
+
   test("항목 이름이 열 제목인 명단은 그대로 모은다", async () => {
     const c = collect(await documentsOf({ rows: [["성명", "소속", "연락처"], ["가나다", "총무팀", "내선 1"], ["라마바", "영업팀", "내선 2"], ["사아자", "부서", "내선 3"]] }));
     expect(c.rows).toHaveLength(3);

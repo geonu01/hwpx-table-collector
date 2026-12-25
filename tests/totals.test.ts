@@ -113,6 +113,80 @@ describe("처음 보는 이름", () => {
   });
 });
 
+describe("여러 겹으로 묶인 예산표", () => {
+  const cell = (text: string, x: number, w = 1) => ({ text, x, w });
+  /** 회계 > 프로그램 > 세부사업. 위의 두 줄은 이름 칸을 합쳐 쓴다. */
+  const details: [string, number, number][] = [["인건비", 5300, 5100], ["기본경비", 800, 950], ["교육", 1400, 1200], ["상담", 700, 650]];
+  const sum = (at: 1 | 2) => details.reduce((s, d) => s + d[at], 0);
+  const budget: Rows = [
+    ["회계", "프로그램", "세부사업", "예산액", "전년도 예산액"],
+    [cell("일반회계", 0, 3), cell(`${sum(1)}`, 3), cell(`${sum(2)}`, 4)],
+    [cell("", 0), cell("권익 보호", 1, 2), cell(`${sum(1)}`, 3), cell(`${sum(2)}`, 4)],
+    ...details.map(([name, now, before]) => ["", "", name, `${now}`, `${before}`]),
+  ];
+
+  test("상위 합계가 두 겹이어도 세부 줄만 더하고 묻는다", async () => {
+    const c = await run(budget);
+    expect(c.totals.map((t) => Number(t.value))).toEqual([sum(1), sum(2)]);
+    expect(asked(c)).toEqual([[1, "total"], [2, "total"]]);
+    expect(open(c).filter((i) => i.kind === "total-row")).toHaveLength(1);
+  });
+
+  test("세 겹이거나, 아래에서 위로 묶었거나, 총계가 있어도 같다", async () => {
+    const line = (name: string, amount: number) => [name, `${amount}`];
+    const items = [["가", 1300], ["나", 2100], ["다", 700], ["라", 900], ["마", 400]] as const;
+    const [first, second] = [3400, 2000];
+    const down: Rows = [["구분", "예산"], line("회계", 5400), line("분야", 5400), line("부문 1", first), line("가", 1300), line("나", 2100), line("부문 2", second), line("다", 700), line("라", 900), line("마", 400)];
+    const up: Rows = [["구분", "예산"], line("가", 1300), line("나", 2100), line("부문 1", first), line("다", 700), line("라", 900), line("마", 400), line("부문 2", second), line("분야", 5400), line("회계", 5400)];
+    for (const rows of [down, up])
+      for (const stated of [[], [["총 계", "5,400"]]]) {
+        const c = await run([...rows, ...stated]);
+        expect(total(c)).toBe(5400);
+        expect(c.rows.map((r) => r.values[0]!.text)).toEqual(items.map(([name]) => name));
+        expect(asked(c)).toHaveLength(4);
+      }
+  });
+
+  test("총액이 적힌 총계의 두 배인데 같다고 적지 않는다", async () => {
+    const c = await run([["구분", "단위사업", "예산"], ["전략목표", "", "4,480"], ["프로그램목표", "", "4,480"], ["", "상담 운영", "1,980"], ["", "교육", "1,300"], ["", "조사", "1,200"], ["총 계", "", "4,480"]]);
+    expect(total(c)).toBe(4480);
+    expect(asked(c)).toEqual([[1, "total"], [2, "total"]]);
+  });
+
+  test("묶음마다 세부 줄이 하나뿐이면 넣어 두고 묻는다", async () => {
+    const head = ["사업", "회계", "올해 예산", "내년 예산"];
+    const one = await run([head, ["(1) 교육 확산", "일반", "1,796", "1,390"], ["교육 알리기", "일반", "1,796", "1,390"]]);
+    expect(asked(one)).toEqual([[1, "data"]]);
+    const many = await run([["사업", "회계", "예산"], ["교육", "일반", "1,796"], ["교육 알리기", "일반", "1,796"], ["상담", "일반", "2,648"], ["상담 운영", "일반", "2,648"]]);
+    expect(asked(many)).toEqual([[1, "data"], [3, "data"]]);
+  });
+
+  test("값이 같은 줄이 나란해도 묶음으로 볼 까닭이 없으면 묻지 않는다", async () => {
+    const taxed = await run([["품명", "규격", "공급가액", "세액", "합계 금액"], ["책상", "소형", "50,000", "5,000", "55,000"], ["의자", "대형", "50,000", "5,000", "55,000"]]);
+    const people = await run([["이름", "소속", "기본급", "수당"], ...["가", "나", "다", "라"].map((name) => [name, "총무", "2,000,000", "300,000"])]);
+    const single = await run([["이름", "소속", "참가비"], ["가", "총무", "20,000"], ["나", "총무", "20,000"]]);
+    for (const c of [taxed, people, single]) expect(asked(c)).toEqual([]);
+  });
+
+  test("일부 줄의 합과만 같은 합계에는 같다고 적지 않는다", async () => {
+    const c = await run([HEAD, ["책상", "2", "700,000"], ["의자", "1", "280,000"], ["합계", "", "980,000"], ["배송 설치비", "1", "900,000"]]);
+    expect(c.documents[0]!.notes.join()).not.toMatch(/줄의 합이 같습니다/);
+    expect(c.documents[0]!.notes.join()).toMatch(/일부 줄/);
+  });
+});
+
+describe("숫자가 섞인 줄", () => {
+  test("비율 열의 소수점은 다른 내용으로 보지 않는다", async () => {
+    const c = await run([["구분", "사업", "예산", "비율"], ["가", "교육", "300", "30.0"], ["나", "상담", "127", "12.7"], ["소계(A)", "", "427", "42.7"], ["다", "조사", "573", "57.3%"], ["소계(B)", "", "573", "57.3%"], ["합계", "", "1,000", "100.0"]]);
+    expect([total(c), c.rows.length, open(c).length]).toEqual([1000, 3, 0]);
+  });
+
+  test("금액도 수량도 없는 글자 표에서는 합계인지 묻지 않는다", async () => {
+    const c = await run([["과제", "내용", "담당"], ["1", "조사", "가팀"], [{ text: "* 순서는 가나다순", w: 2 }, { text: "", x: 2 }], ["", "", "나팀"]]);
+    expect(open(c).filter((i) => i.kind === "total-row")).toEqual([]);
+  });
+});
+
 describe("적힌 합계와 총액이 다르면 알린다", () => {
   const notes = (c: Collection) => c.documents[0]!.notes.join("\n");
 
@@ -316,6 +390,42 @@ describe("빠진 줄을 숨기지 않는다", () => {
 // 경우를 하나씩 막는 것으로는 부족해서, 표를 무작위로 만들어 언제나 지켜져야 할 규칙을 본다.
 // 씨앗을 고정해 언제 돌려도 같은 표가 나온다.
 const KINDS = ["합계 줄 없음", "아는 이름", "모르는 이름", "틀린 합계", "맨 위 합계", "합계 뒤에 자료 추가", "줄을 더하고 합계를 안 고침"] as const;
+
+/** 두세 겹으로 묶인 표. 묶는 줄이 위에 있기도, 아래에 있기도 하고 총계가 따로 있기도 하다. */
+test.each([2, 3])("무작위로 만든 %i겹 합계에서 총액이 말없이 틀리지 않는다", (depth) => {
+  let seed = 4242 + depth;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+  for (let t = 0; t < 1500; t++) {
+    const isDown = random() < 0.5;
+    let count = 0;
+    const heads = new Set<number>();
+    const lines: [string, number][] = [];
+    const build = (level: number): number => {
+      const isLeaf = level === depth;
+      if (isLeaf) {
+        const amount = between(1, 60) * 100;
+        lines.push([`세부 ${++count}`, amount]);
+        return amount;
+      }
+      const at = lines.length;
+      if (isDown) lines.push([`묶음 ${level}-${++count}`, 0]);
+      const children = level === depth - 1 ? between(2, 5) : between(1, 3);
+      let sum = 0;
+      for (let i = 0; i < children; i++) sum += build(level + 1);
+      if (isDown) lines[at]![1] = sum;
+      else lines.push([`묶음 ${level}-${++count}`, sum]);
+      heads.add(isDown ? at : lines.length - 1);
+      return sum;
+    };
+    const truth = build(0);
+    const rows: Rows = [["구분", "예산"], ...lines.map(([name, amount]) => [name, `${amount}`])];
+    if (random() < 0.5) rows.push(["총 계", `${truth}`]);
+    const c = collect([{ name: "무작위.hwpx", tables: [tableFromSpec({ rows, widths: [1, 1] }, 1)], failure: null }]);
+    if (total(c) !== truth) expect(open(c).some((i) => i.decision), `${total(c)} 실제 ${truth} ${JSON.stringify(rows)}`).toBe(true);
+    if (c.documents[0]!.notes.join().includes("줄의 합이 같습니다")) expect(total(c)).toBe(truth);
+  }
+}, 60_000);
 
 test.each(KINDS)("무작위 표에서도 규칙을 지킨다: %s", (kind) => {
   let seed = 20261225;

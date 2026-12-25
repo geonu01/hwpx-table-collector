@@ -43,8 +43,9 @@ test.each(["단위", "단위(EA)", "단위가격", "단위 가격", "단위금�
   expect([removeUnit(name), findUnit(name), findUnknownUnit(name)]).toEqual([name, null, null]);
 });
 
-test("수량은 숫자만 적힌 것만 읽는다", () => {
-  expect(["3", "1,200", "-4", "3개", "두 개", ""].map(parseCount)).toEqual([3, 1200, -4, null, null, null]);
+test("수량은 숫자와, 세는 말이 하나 붙은 것만 읽는다", () => {
+  expect(["3", "1,200", "-4", "3개", "16건", "12 명", "228개교"].map(parseCount)).toEqual([3, 1200, -4, 3, 16, 12, 228]);
+  expect(["두 개", "", "3~5명", "228개교(신규 13)", "3박 4일", "1.5개", "약 3개"].map(parseCount)).toEqual(Array(7).fill(null));
 });
 
 test("단위 안내를 찾고 이름에서 떼어 낸다", () => {

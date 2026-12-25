@@ -135,7 +135,7 @@ const LINE_NUMBER_NAME = /^(연번|순번|번호|no\.?)$/i;
 const OPTIONAL_NAME = /(비고|참고|메모|기타|특이사항)$/;
 /** 왼쪽에 적는 항목 이름. 이런 말 옆에 값이 놓인 표는 열 제목이 위에 있는 표가 아니다. */
 const FORM_FIELD =
-  /^(성명|이름|신청인|신청자|담당자|작성자|대표자|연락처|전화|전화번호|휴대폰|휴대전화|이메일|주소|소속|부서|부서명|직위|직급|생년월일|일자|날짜|신청일|작성일|기간|일시|장소|목적|사유|용도|제목|상호|업체명|기관명|은행|계좌번호|사업자번호|사업자등록번호|업태|종목)$/;
+  /^(성명|이름|신청인|신청자|담당자|담당부서|책임자|작성자|대표자|연락처|전화|전화번호|휴대폰|휴대전화|이메일|주소|소속|부서|부서명|직위|직급|생년월일|일자|날짜|신청일|작성일|기간|일시|장소|목적|사유|용도|제목|상호|업체명|기관명|은행|계좌번호|사업자번호|사업자등록번호|업태|종목)$/;
 
 const compact = (text: string) => text.replace(/\s+/g, "");
 
@@ -326,8 +326,9 @@ function factsOf({ grid, bodyStart }: Layout, mine: Column[], y: number, numberA
       break;
     }
   }
-  // 글자 열에 적힌 숫자는 줄의 이름이 아니다.
-  const words = own.filter(({ cell, x }) => mine[x]!.kind === "text" && parseWon(cell.text) === null && !LINE_NUMBER_NAME.test(mine[x]!.key) && !isNamed(mine[x]!.key, OPTIONAL_NAME));
+  // 글자 열에 적힌 금액이나 비율(42.7, 42.7%)은 줄의 이름이 아니다.
+  const isFigure = (text: string) => parseWon(text) !== null || /^[-−△▲+]?[\d.,\s]+%?$/.test(text);
+  const words = own.filter(({ cell, x }) => mine[x]!.kind === "text" && !isFigure(cell.text) && !LINE_NUMBER_NAME.test(mine[x]!.key) && !isNamed(mine[x]!.key, OPTIONAL_NAME));
   /** '총무팀 | 소계'의 총무팀처럼 이웃한 줄에도 적힌 묶음 이름 */
   const isGroupName = (x: number) => [y - 1, y + 1].some((n) => n >= bodyStart && fold(grid[n]?.[x]) === fold(cells[x]) && !totalLabel(grid[n]![x]!.text));
 
@@ -385,7 +386,7 @@ const TOTAL_REASONS: Record<Reason, string> = {
   name: "자료의 이름이 없거나, 합계를 뜻할 수 있는 이름입니다.",
   near: "맨 끝 줄인데 앞줄을 모두 더한 값과 비슷합니다.",
   shape: "여러 열을 합쳐 이름을 적은 줄입니다.",
-  group: "앞이나 뒤에 이어진 줄들을 더한 값과 같은 줄이 되풀이됩니다.",
+  group: "앞이나 뒤에 이어진 줄을 더한 값과 같습니다.",
 };
 
 // ── 모으기 ────────────────────────────────────────────────────────────────
@@ -540,7 +541,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     const checks = checkStatedTotals();
     const uncovered = findUncovered(checks);
     askAboutTotals(uncovered);
-    noteTotals(checks);
+    noteTotals(checks, uncovered.size > 0);
     checkAsides();
     noteLines();
 
@@ -769,10 +770,12 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     }
 
     /** '같습니다'는 실제로 견줘서 같은 줄에만 적는다. */
-    function noteTotals(checks: StatedCheck[]): void {
-      const checked = new Map(checks.map((c) => [c.index, c.result]));
+    function noteTotals(checks: StatedCheck[], hasUncovered: boolean): void {
+      // 적힌 합계에 들어 있지 않은 줄이 있으면, 그 합계는 일부 줄의 합과만 같은 것이다.
+      const checked = new Map(checks.map((c) => [c.index, hasUncovered && c.result === "same" ? "part" : c.result]));
       const endings: [string, (i: number) => boolean][] = [
         [". 적힌 값과 줄의 합이 같습니다", (i) => checked.get(i) === "same"],
+        [". 적힌 값은 일부 줄의 합과만 같습니다", (i) => checked.get(i) === "part"],
         [". 적힌 값과 줄의 합이 다릅니다", (i) => checked.get(i) === "different"],
         [". 읽지 못한 값이 있거나 견줄 값이 없어 맞는지는 보지 못했습니다", (i) => checked.get(i) === "unknown"],
         [". 합계라는 이름이 없어 확인할 곳에 올렸습니다", (i) => !checked.has(i)],

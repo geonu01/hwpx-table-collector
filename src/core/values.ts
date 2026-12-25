@@ -17,7 +17,7 @@ const MAX = 999_999_999_999_999n;
 
 const NUMBER = String.raw`(\d{1,3}(?:,\d{3})+|\d+)`;
 const MONEY = new RegExp(String.raw`^(?:금\s*)?([-−△]?)\s*[₩￦]?\s*${NUMBER}\s*(백만|천|만|억)?\s*(원정?)?$`);
-const COUNT = new RegExp(String.raw`^([-−△]?)\s*${NUMBER}$`);
+const COUNT = new RegExp(String.raw`^([-−△]?)\s*${NUMBER}\s*(?:개교|개소|개사|개|건|명|인|회|곳|부|권|대|매|장|식)?$`);
 
 /** '-'만 적힌 칸은 표에서 흔히 '없음'이라는 뜻이다. */
 export const isDash = (text: string) => /^[-−–—]+$/.test(text);

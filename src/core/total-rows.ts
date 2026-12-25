@@ -126,7 +126,7 @@ function tally(rows: RowFacts[], like: RowFacts): Tally {
 
 export function judgeRows(rows: RowFacts[]): Verdict[] {
   if (rows.length === 0) return [];
-  const groups = findGroups(rows);
+  const { groups, pairs } = findGroups(rows);
   const verdicts: Verdict[] = [];
   let before = new Tally(rows[0]!);
   let since = new Tally(rows[0]!);
@@ -140,6 +140,8 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
     before.add(row);
     since.add(row);
   });
+  // 짝 가운데 한 줄을 이미 물었으면 다시 묻지 않는다.
+  for (const [first, second] of pairs) if ([first, second].every((i) => verdicts[i]!.reason === "plain")) verdicts[first] = { role: "data", ask: true, reason: "group" };
   settleWithStated(rows, verdicts);
   return verdicts.map((v, i) => (v.role === "total" && !rows[i]!.label && v.reason !== "user" ? { ...v, ask: true } : v));
 
@@ -165,10 +167,11 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
     }
 
     const group = groups.get(i);
-    if (group) return { role: group, ask: true, reason: "group" };
+    if (group === "total") return { role: "total", ask: true, reason: "group" };
     // 품목이 하나뿐인 표의 합계는 그 품목과 금액이 같다. 수량과 단가까지 옮겨 적기도 한다.
     if (above?.rows === 1 && i === 1 && isLast && (odd || row.solo) && (!row.priced || above.sideMatches(row))) return { role: odd ? "total" : "data", ask: true, reason: "same" };
-    if (row.priced) return { role: "data", ask: false, reason: "plain" };
+    // 견줄 금액이 없는 줄은 합계를 부풀리지 않는다.
+    if (row.priced || (!row.unread && row.main.every((v) => v === null))) return { role: "data", ask: false, reason: "plain" };
 
     // 바로 앞뒤에 같은 금액의 '합계'가 있으면 이 줄까지 합계일 까닭이 없다. 합계를 적은 앞뒤로 줄을 더한 표에 가깝다.
     const isRepeated = [rows[i - 1], rows[i + 1]].some((r) => r?.label && row.main.every((v, n) => v === r.main[n]));
@@ -176,6 +179,7 @@ export function judgeRows(rows: RowFacts[]): Verdict[] {
     // 금액이 같은 두 줄은 흔하다. 다만 이미 소계가 나온 표라면 한 줄짜리 묶음의 소계일 수 있다.
     if (above && (above.rows >= 2 || odd || verdicts.some((v) => v.role === "total"))) return { role: isStrong(above) ? "total" : "data", ask: true, reason: "above" };
     if (isBelow) return { role: isStrong(below) ? "total" : "data", ask: true, reason: "below" };
+    if (group) return { role: "data", ask: true, reason: "group" };
 
     // 여기부터는 합이 맞지 않는다. 계산이 틀린 합계이거나 읽지 못한 값이 섞인 합계일 수 있다.
     if (row.merged && before.rows > 0) return exceeds && isLast ? { role: "total", ask: true, reason: "size" } : { role: "data", ask: true, reason: "shape" };
@@ -228,52 +232,136 @@ function settleWithStated(rows: RowFacts[], verdicts: Verdict[]): void {
 
 // ── 묶음 ──────────────────────────────────────────────────────────────────
 
-const GROUP_LIMIT = 400;
+const GROUP_LIMIT = 5000;
+/** 음수가 있으면 합이 줄어들 수도 있어 중간에 멈출 수 없다. 그런 표는 작을 때만 본다. */
+const SIGNED_LIMIT = 300;
+/** 우연히 맞는 갈래가 너무 많아지지 않게 자리마다 남기는 수 */
+const BRANCH_LIMIT = 40;
+
+/** order에서 at번째 줄이 바로 뒤부터 end 앞까지를 묶는다는 해석 하나 */
+interface Bundle {
+  at: number;
+  end: number;
+  children: (Bundle | number)[];
+  heads: number;
+}
+
+const headsIn = (bundle: Bundle): Bundle[] => [bundle, ...bundle.children.flatMap((c) => (typeof c === "number" ? [] : headsIn(c)))];
+const leavesIn = (bundle: Bundle): number[] => bundle.children.flatMap((c) => (typeof c === "number" ? [c] : leavesIn(c)));
 
 /**
- * 예산표처럼 '인건비 = 급여 + 수당'이 되풀이되는 표를 찾는다.
- * 우연한 일치에 속지 않도록, 표 전체가 빈틈없이 묶음으로 나뉠 때만 인정한다.
+ * 예산표처럼 '회계 > 프로그램 > 세부사업'으로 금액을 되풀이해 적은 표에서, 줄마다 무엇을 묶을 수 있는지 모두 찾는다.
+ * 뒤쪽 줄부터 보면 안쪽 묶음을 먼저 알 수 있어 몇 겹이든 한 번에 찾는다.
+ * 하나로 정하지 않고 갈래를 남겨 두는 까닭은, 안쪽에서 우연히 맞은 줄 때문에 바깥 묶음을 놓치지 않기 위해서다.
  */
-function findGroups(rows: RowFacts[]): Map<number, Role> {
-  const found = new Map<number, Role>();
-  const plain = rows.flatMap((row, i) => (row.label || row.fixed ? [] : [i]));
-  const contiguous = plain.every((i, n) => n === 0 || i === plain[n - 1]! + 1);
-  if (!contiguous || plain.length < 5 || plain.length > GROUP_LIMIT) return found;
-  if (plain.some((i) => rows[i]!.unread || rows[i]!.main[0] == null)) return found;
+function findBundles(rows: RowFacts[], order: number[]): Bundle[][] {
+  const canStop = order.every((i) => rows[i]!.main.every((v) => v === null || v >= 0n));
+  const found: Bundle[][] = order.map(() => []);
+  if (!canStop && order.length > SIGNED_LIMIT) return found;
 
-  const amount = (i: number) => rows[i]!.main[0]!;
-  for (const order of [plain, [...plain].reverse()])
-    for (const [body, grand] of [[order, null], [order.slice(1), order[0]!], [order.slice(0, -1), order.at(-1)!]] as const) {
-      const heads = splitIntoGroups(body.map(amount));
-      if (!heads) continue;
-      const parents = heads.parents.map((n) => body[n]!);
-      if (grand !== null) {
-        if (amount(grand) !== parents.reduce((sum, i) => sum + amount(i), 0n)) continue;
-        parents.push(grand);
+  type Path = { sum: bigint[]; children: (Bundle | number)[]; filled: number; heads: number };
+  for (let at = order.length - 1; at >= 0; at--) {
+    const { main, unread, priced } = rows[order[at]!]!;
+    if (unread || priced || !main.some((v) => v)) continue;
+    const reached = new Map<number, Map<string, Path>>([[at + 1, new Map([["", { sum: main.map(() => 0n), children: [], filled: 0, heads: 0 }]])]]);
+    for (let next = at + 1; next < order.length && reached.size > 0; next++) {
+      const paths = reached.get(next);
+      if (!paths) continue;
+      reached.delete(next);
+      const row = rows[order[next]!]!;
+      if (row.unread) continue;
+      for (const path of paths.values()) {
+        const sum = path.sum.map((v, c) => v + (row.main[c] ?? 0n));
+        if (canStop && main.some((v, c) => v !== null && sum[c]! > v)) continue;
+        for (const child of [next, ...found[next]!]) {
+          const isHead = typeof child !== "number";
+          const end = isHead ? child.end : next + 1;
+          const grown: Path = { sum, children: [...path.children, child], filled: path.filled + (row.main.some((v) => v) ? 1 : 0), heads: path.heads + (isHead ? child.heads : 0) };
+          // 금액이 같은 두 줄은 흔해서, 하나만 묶는 것은 그 하나가 이미 묶음일 때만 인정한다.
+          if (main.every((v, c) => v === null || v === sum[c]) && (grown.filled >= 2 || isHead)) addBundle(found[at]!, { at, end, children: grown.children, heads: grown.heads + 1 });
+          const there = reached.get(end) ?? new Map<string, Path>();
+          const key = `${sum.join()} ${Math.min(grown.filled, 2)}`;
+          const known = there.get(key);
+          if ((!known && there.size < BRANCH_LIMIT) || (known && known.heads < grown.heads)) there.set(key, grown);
+          reached.set(end, there);
+        }
       }
-      if (parents.some((i) => rows[i]!.priced)) continue;
-      const role: Role = heads.strong >= 2 ? "total" : "data";
-      for (const i of parents) found.set(i, role);
-      return found;
     }
+  }
   return found;
 }
 
-/** 값의 줄을 '제목 = 뒤따르는 값들의 합'인 묶음으로 끝까지 나눈다. 나눌 수 없으면 null */
-function splitIntoGroups(values: bigint[]): { parents: number[]; strong: number } | null {
-  const best: ({ parents: number[]; strong: number } | null)[] = Array(values.length + 1).fill(null);
-  best[values.length] = { parents: [], strong: 0 };
-  for (let i = values.length - 2; i >= 0; i--) {
-    if (values[i] === 0n) continue;
-    let sum = 0n;
-    for (let j = i + 1; j < values.length; j++) {
-      sum += values[j]!;
-      const rest = best[j + 1];
-      if (sum !== values[i] || !rest) continue;
-      const strong = rest.strong + (j - i >= 2 ? 1 : 0);
-      if (!best[i] || strong > best[i]!.strong) best[i] = { parents: [i, ...rest.parents], strong };
+function addBundle(list: Bundle[], bundle: Bundle): void {
+  const same = list.findIndex((b) => b.end === bundle.end);
+  if (same < 0) list.push(bundle);
+  else if (list[same]!.heads < bundle.heads) list[same] = bundle;
+}
+
+/** 묶음에 들지 않고 남는 줄이 가장 적은 해석을 고른다. */
+function chooseBundles(found: Bundle[][]): { bundles: Bundle[]; alone: number[] } {
+  type Best = { alone: number; heads: number; pick: Bundle | null };
+  const best: Best[] = Array(found.length + 1);
+  best[found.length] = { alone: 0, heads: 0, pick: null };
+  for (let at = found.length - 1; at >= 0; at--) {
+    best[at] = { alone: best[at + 1]!.alone + 1, heads: best[at + 1]!.heads, pick: null };
+    for (const pick of found[at]!) {
+      const { alone, heads } = best[pick.end]!;
+      if (alone < best[at]!.alone || (alone === best[at]!.alone && heads + pick.heads > best[at]!.heads)) best[at] = { alone, heads: heads + pick.heads, pick };
     }
   }
-  const whole = best[0];
-  return whole && whole.parents.length >= 2 && whole.strong >= 1 ? whole : null;
+  const bundles: Bundle[] = [];
+  const alone: number[] = [];
+  for (let at = 0; at < found.length; ) {
+    const { pick } = best[at]!;
+    if (pick) bundles.push(pick);
+    else alone.push(at);
+    at = pick?.end ?? at + 1;
+  }
+  return { bundles, alone };
+}
+
+/**
+ * 찾은 묶음 가운데 우연한 일치가 아닐 만한 것만 고른다.
+ * 표 전체가 여러 묶음으로 빈틈없이 나뉘거나, 서로 상관없는 금액 열이 함께 맞거나, 줄의 모양까지 다르면 근거가 충분하다.
+ */
+function findGroups(rows: RowFacts[]): { groups: Map<number, Role>; pairs: [number, number][] } {
+  const groups = new Map<number, Role>();
+  const plain = rows.flatMap((row, i) => (row.label || row.fixed ? [] : [i]));
+  if (plain.length < 2 || plain.length > GROUP_LIMIT) return { groups, pairs: [] };
+  // 묶는 줄이 위에 있는 표와 아래에 있는 표가 있다. 아래에 있으면 거꾸로 훑는다.
+  const [down, up] = [plain, [...plain].reverse()].map((order) => ({ order, ...chooseBundles(findBundles(rows, order)) }));
+  const { order, bundles, alone } = up!.alone.length < down!.alone.length ? up! : down!;
+  const heads = bundles.flatMap(headsIn);
+  const isWhole = alone.length === 0 && heads.length >= 2;
+
+  for (const head of heads) {
+    const row = rows[order[head.at]!]!;
+    const inside = leavesIn(head).map((n) => rows[order[n]!]!);
+    if (isWhole || row.merged || row.thin || row.hinted || !row.named || hasIndependentColumns(inside)) groups.set(order[head.at]!, "total");
+    else if (tally(inside, row).sideMatches(row)) groups.set(order[head.at]!, "data");
+  }
+  // 한 줄짜리 묶음은 금액이 같은 두 줄로 나타난다. 표의 나머지가 모두 그런 짝이면, 뺄 근거는 못 되어도 묻기는 한다.
+  const firsts = alone.filter((_, n) => n % 2 === 0);
+  const isPaired = firsts.length > 0 && alone.length % 2 === 0 && firsts.every((at, n) => alone[n * 2 + 1] === at + 1 && sameMain(at, at + 1));
+  const isTelling = heads.length > 0 || (firsts.length === 1 ? hasUnrelatedAmounts(rows[order[firsts[0]!]!]!) : firsts.some((at) => !sameMain(at, firsts[0]!)));
+  if (!isPaired || !isTelling) return { groups, pairs: [] };
+  for (const { at } of heads) if (!groups.has(order[at]!)) groups.set(order[at]!, "data");
+  return { groups, pairs: firsts.map((at) => [order[at]!, order[at + 1]!]) };
+
+  function sameMain(a: number, b: number): boolean {
+    return rows[order[a]!]!.main.every((v, c) => v === rows[order[b]!]!.main[c]);
+  }
+}
+
+/** 한 줄에 서로에게서 계산되지 않는 금액이 둘 이상인지. 공급가액, 세액, 합계 금액은 하나를 알면 나머지가 정해진다. */
+function hasUnrelatedAmounts({ main }: RowFacts): boolean {
+  const isTax = (a: bigint, b: bigint) => [[1n, 1n], [10n, 1n], [11n, 1n], [11n, 10n]].some(([p, q]) => a * p! === b * q! || b * p! === a * q!);
+  return main.some((a, x) => main.some((b, y) => y > x && a && b && !isTax(a, b)));
+}
+
+/** 금액 열 두 개가 서로 다른 비율로 움직이는지. 세액처럼 늘 10%인 열은 함께 맞아도 새 근거가 아니다. */
+function hasIndependentColumns(rows: RowFacts[]): boolean {
+  const [first, ...rest] = rows;
+  if (!first) return false;
+  return first.main.some((a, x) => first.main.some((b, y) => y > x && rest.some((r) => (a ?? 0n) * (r.main[y] ?? 0n) !== (b ?? 0n) * (r.main[x] ?? 0n))));
 }
