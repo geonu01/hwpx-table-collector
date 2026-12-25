@@ -177,6 +177,7 @@ test("다른 줄의 합과 같은 줄은 총액 옆에서 알리고, 눌러서 �
   const issue = page.locator(".issue[data-open=true]");
   await expect(page.locator("#issues-title")).toContainText("확인할 곳 0");
   await expect(issue).toHaveCount(0);
+  await expect(page.locator(".issues")).not.toContainText("찾은 곳은 없습니다");
   await figure.getByRole("button", { name: "두 번 더했는지 볼 곳 1군데" }).click();
   await expect(issue).toContainText("'도로 정비' 줄이 바로 아래 2줄의 합과 같습니다");
   await expect(page.locator(".data tr[data-selected=true]")).toContainText("도로 정비");

@@ -51,15 +51,17 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
         )}
       </div>
       {issues.length === 0 ? (
-        <p className="empty">정해 둔 규칙으로 찾은 곳은 없습니다. 규칙에 없는 잘못은 찾지 못하니, 쓰기 전에 줄 수와 합계를 원본과 견줘 보세요.</p>
+        <p className="empty">
+          {hints.length > 0
+            ? "꼭 확인할 곳은 찾지 못했습니다. 아래는 우연일 수도 있으니 보고 정해 주세요."
+            : "정해 둔 규칙으로 찾은 곳은 없습니다. 규칙에 없는 잘못은 찾지 못하니, 쓰기 전에 줄 수와 합계를 원본과 견줘 보세요."}
+        </p>
       ) : (
         <ol className="issue-list">{issues.map(item)}</ol>
       )}
       {hints.length > 0 && (
         <>
-          <h3 className="issue-group">
-            두 번 더했는지 볼 곳 <span className="count">{hints.length}</span>
-          </h3>
+          <h2 className="issue-group">두 번 더했는지 볼 곳</h2>
           <ol className="issue-list" data-quiet="true">
             {hints.map(item)}
           </ol>
