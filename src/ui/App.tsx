@@ -4,7 +4,7 @@ import { MAX_FILES } from "../core/read-files.ts";
 import { sampleFiles } from "../samples/documents.ts";
 import { readInWorker } from "../worker/client.ts";
 import { Logo } from "./icons.tsx";
-import { PROFILE_URL, SOURCE_URL } from "./links.ts";
+import { SOURCE_URL } from "./links.ts";
 import { PrivacyNote } from "./PrivacyNote.tsx";
 import { Result } from "./Result.tsx";
 import { Start } from "./Start.tsx";
@@ -73,9 +73,6 @@ export function App() {
         <PrivacyNote />
         <a className="quiet-link" href={SOURCE_URL}>
           소스 코드
-        </a>
-        <a className="button button-small contact" href={PROFILE_URL}>
-          작업 문의
         </a>
       </header>
 

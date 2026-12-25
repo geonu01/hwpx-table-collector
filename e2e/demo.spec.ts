@@ -133,11 +133,20 @@ test("합계인지 애매한 줄은 그 자리에서 정하고, 정한 대로 �
 test("한 번에 묻는 줄이 많아도 무엇을 묻는지 제목부터 보인다", async ({ page }) => {
   const { hwpx, inParagraph, simpleTable } = await import("../tests/helpers.ts");
   const rows = [["지점", "금액"], ["강남 합계", "1,000,000"], ["서초 합계", "2,000,000"], ["송파 합계", "3,000,000"], ["마포 합계", "4,000,000"]];
-  await page.goto("./");
-  await page.locator("input[type=file]").setInputFiles({ name: "지점.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows)))) });
-  const issue = page.locator(".issue[data-open=true]");
-  await expect(issue.locator(".issue-title")).toContainText("'강남 합계'");
-  await expect(issue.locator(".issue-head")).toBeInViewport({ ratio: 1 });
+  // 카드가 패널에 겨우 들어갈 때와 패널보다 길 때 스크롤되는 방식이 다르다.
+  for (const count of [3, 4]) {
+    await page.goto("./");
+    await page.locator("input[type=file]").setInputFiles({ name: "지점.hwpx", mimeType: "application/zip", buffer: Buffer.from(hwpx(inParagraph(simpleTable(rows.slice(0, count + 1))))) });
+    const title = page.locator(".issue[data-open=true] .issue-title");
+    await expect(title).toContainText("'강남 합계'");
+    // 고정된 머리 밑에 깔린 것은 화면 안에 있어도 보이지 않으므로, 그 자리에 실제로 무엇이 보이는지 묻는다.
+    const isShown = () =>
+      title.evaluate((el) => {
+        const { left, top, bottom } = el.getBoundingClientRect();
+        return [top + 3, bottom - 3].every((y) => el.contains(document.elementFromPoint(left + 4, y)));
+      });
+    await expect.poll(isShown, { message: `${count}줄을 한 번에 물을 때` }).toBe(true);
+  }
 });
 
 test("합계를 적은 뒤에 더한 줄은 넣어 두고 알리며, 그 자리에서 뺄 수 있다", async ({ page }) => {

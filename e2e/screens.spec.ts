@@ -20,7 +20,7 @@ for (const colorScheme of ["light", "dark"] as const)
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await page.goto("./");
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.getByRole("link", { name: "작업 문의" })).toBeInViewport();
+    await expect(page.getByRole("link", { name: "소스 코드" })).toBeInViewport();
     expect(await violations(page)).toEqual([]);
     expect(await noSideScroll(page)).toBe(true);
 

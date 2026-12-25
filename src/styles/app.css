@@ -364,11 +364,6 @@ h1:focus {
   text-decoration-color: var(--line-strong);
   text-underline-offset: 4px;
 }
-.contact {
-  padding: 0 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
 .quiet-link {
   color: var(--text-2);
   font-size: 14px;
@@ -1001,6 +996,11 @@ h1:focus {
 }
 .issue {
   border-top: 1px solid var(--line);
+}
+/* 고를 때 스크롤을 맞춰도, 위에 고정된 머리 밑으로 제목이 들어가지 않게 한다. */
+.issue,
+.issue-head {
+  scroll-margin-top: 52px;
 }
 .issue:last-child {
   border-bottom: 1px solid var(--line);
