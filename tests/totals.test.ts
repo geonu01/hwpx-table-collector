@@ -161,6 +161,16 @@ describe("여러 겹으로 묶인 예산표", () => {
     expect(asked(many)).toEqual([[1, "data"], [3, "data"]]);
   });
 
+  test("세부 줄이 하나뿐인 묶음이 섞여도, 바깥 합계가 맞으면 세부 줄만 더하고 묻는다", async () => {
+    const c = await run([["구분", "예산"], ["회계", "14,800"], ["교육", "7,900"], ["강사", "4,500"], ["교재", "3,400"], ["상담", "2,500"], ["상담 운영", "2,500"], ["조사", "4,400"], ["면접", "1,900"], ["설문", "2,500"]]);
+    expect(total(c)).toBe(14_800);
+    expect(asked(c).map(([y]) => y)).toEqual([1, 2, 5, 7]);
+    const chain = await run([["구분", "내용", "올해 예산", "내년 예산"], ...["회계", "분야", "사업"].map((name) => [name, "운영", "5,600", "4,000"])]);
+    expect(asked(chain)).toEqual([[1, "data"], [2, "data"]]);
+    const blank = await run([["구분", "예산"], ["회계", "3,000"], ["교육", "3,000"], ["강사", "1,100"], ["교재", "1,900"], ["예비비", "0"]]);
+    expect([total(blank), asked(blank).map(([y]) => y)]).toEqual([3000, [1, 2]]);
+  });
+
   test("값이 같은 줄이 나란해도 묶음으로 볼 까닭이 없으면 묻지 않는다", async () => {
     const taxed = await run([["품명", "규격", "공급가액", "세액", "합계 금액"], ["책상", "소형", "50,000", "5,000", "55,000"], ["의자", "대형", "50,000", "5,000", "55,000"]]);
     const people = await run([["이름", "소속", "기본급", "수당"], ...["가", "나", "다", "라"].map((name) => [name, "총무", "2,000,000", "300,000"])]);
@@ -392,7 +402,7 @@ describe("빠진 줄을 숨기지 않는다", () => {
 const KINDS = ["합계 줄 없음", "아는 이름", "모르는 이름", "틀린 합계", "맨 위 합계", "합계 뒤에 자료 추가", "줄을 더하고 합계를 안 고침"] as const;
 
 /** 두세 겹으로 묶인 표. 묶는 줄이 위에 있기도, 아래에 있기도 하고 총계가 따로 있기도 하다. */
-test.each([2, 3])("무작위로 만든 %i겹 합계에서 총액이 말없이 틀리지 않는다", (depth) => {
+test.each([[2, 2], [3, 2], [3, 1]])("무작위로 만든 %i겹 합계(묶음마다 %i줄부터)에서 총액이 말없이 틀리지 않는다", (depth, least) => {
   let seed = 4242 + depth;
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
@@ -410,7 +420,7 @@ test.each([2, 3])("무작위로 만든 %i겹 합계에서 총액이 말없이 �
       }
       const at = lines.length;
       if (isDown) lines.push([`묶음 ${level}-${++count}`, 0]);
-      const children = level === depth - 1 ? between(2, 5) : between(1, 3);
+      const children = level === depth - 1 ? between(least, 5) : between(1, 3);
       let sum = 0;
       for (let i = 0; i < children; i++) sum += build(level + 1);
       if (isDown) lines[at]![1] = sum;
@@ -419,6 +429,8 @@ test.each([2, 3])("무작위로 만든 %i겹 합계에서 총액이 말없이 �
       return sum;
     };
     const truth = build(0);
+    // 모든 줄의 금액이 같으면 값이 같은 자료와 구별할 수 없다. README의 한계에 적어 두었다.
+    if (lines.every(([, amount]) => amount === truth)) continue;
     const rows: Rows = [["구분", "예산"], ...lines.map(([name, amount]) => [name, `${amount}`])];
     if (random() < 0.5) rows.push(["총 계", `${truth}`]);
     const c = collect([{ name: "무작위.hwpx", tables: [tableFromSpec({ rows, widths: [1, 1] }, 1)], failure: null }]);
