@@ -71,6 +71,17 @@ export function findUnit(text: string): Unit | null {
   return units.size === 1 ? [...units][0]! : null;
 }
 
+const UNIT_SENTENCES = [
+  new RegExp(String.raw`단위[는가]\s*(${SCALED_WON})`),
+  new RegExp(String.raw`(?<![가-힣\d,])(${SCALED_WON})\s*단위(?!\s*(?:에서|로|미만|이하)?\s*(?:절사|버림|올림|반올림|미만|이하))`),
+];
+
+/** 표 밖이나 표를 가로지르는 안내 글에서는 '단위는 천원임', '천원 단위로 적음' 같은 문장도 읽는다. 열 제목에는 쓰지 않는다. */
+export function findUnitInNote(text: string): Unit | null {
+  const sentence = UNIT_SENTENCES.map((pattern) => pattern.exec(text)?.[1]).find(Boolean);
+  return findUnit(text) ?? (sentence ? (sentence.replace(/\s/g, "") as Unit) : null);
+}
+
 /** '단위: 천', '(단위: 천원, 만원)', '(단위: 달러)'처럼 금액의 크기를 바꾸지만 원으로 바꿀 수 없는 단위 안내 */
 export function findUnknownUnit(text: string): string | null {
   const note = unitNote(text);

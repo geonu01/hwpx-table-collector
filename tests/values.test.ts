@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { findUnit, findUnknownUnit, parseCount, parseWon, removeUnit } from "../src/core/values.ts";
+import { findUnit, findUnitInNote, findUnknownUnit, parseCount, parseWon, removeUnit } from "../src/core/values.ts";
 
 describe("금액 읽기", () => {
   test.each([
@@ -29,6 +29,14 @@ describe("금액 읽기", () => {
     expect(parseWon("640원", "천원")).toBe(640);
     expect(parseWon("64만원", "천원")).toBe(640_000);
   });
+});
+
+test("안내 글은 문장으로 적힌 단위도 읽고, 절사 안내는 단위로 보지 않는다", () => {
+  const notes: [string, string | null][] = [
+    ["※ 금액 단위는 천원임", "천원"], ["단위는 백만원입니다", "백만원"], ["금액은 천원 단위로 적었습니다", "천원"], ["(단위: 천원)", "천원"],
+    ["천원 단위 절사", null], ["만원 단위에서 반올림", null], ["단위사업별 3천원 지급", null], ["단위 사업 예산 지원", null],
+  ];
+  for (const [text, unit] of notes) expect([text, findUnitInNote(text)]).toEqual([text, unit]);
 });
 
 test.each(["단위", "단위(EA)", "단위가격", "단위 가격", "단위금액", "단위수량", "단위사업명", "(단위사업)", "단위원", "단위당 원가"])("'%s'는 단위 안내가 아니라 이름이다", (name) => {

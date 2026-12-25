@@ -124,7 +124,7 @@ describe("숫자와 합계", () => {
     expect(kinds(c)).toEqual(["unit"]);
   });
 
-  test.each(["단위 : 천원", "※ 단위: 천원", "단위 천원", "(금액단위: 천원, 부가세 별도)"])("괄호가 없거나 다른 말이 섞인 '%s'도 지나치지 않는다", async (before) => {
+  test.each(["단위 : 천원", "※ 단위: 천원", "단위 천원", "(금액단위: 천원, 부가세 별도)", "※ 금액 단위는 천원임", "금액은 천원 단위로 적었습니다."])("괄호가 없거나 다른 말이 섞인 '%s'도 지나치지 않는다", async (before) => {
     const c = collect(await documentsOf({ before, rows: [HEAD, ["1", "가", "150"], ["2", "나", "270"]] }));
     expect(total(c)).toEqual([420_000n]);
     expect(kinds(c)).toEqual(["unit"]);

@@ -2,7 +2,7 @@
 // 값을 고치거나 빈 칸을 채우지 않는다. 바꿔 읽은 것은 모두 notes에, 확신할 수 없는 것은 issues에 남긴다.
 import type { Cell, SourceTable } from "./hwpx.ts";
 import { isHint, judgeRows, totalLabel, type Label, type Reason, type Role, type RowFacts } from "./total-rows.ts";
-import { findUnit, findUnknownUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
+import { findUnit, findUnitInNote, findUnknownUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
 
 export interface SourceDocument {
   name: string;
@@ -493,10 +493,11 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     // '구분 (단위: 천원)'처럼 글자 열의 머리글에 적힌 단위는 표 전체에 대한 말이다.
     // 표 안을 가로지르는 제목이나 안내 글에 적힌 것도 마찬가지다.
     const acrossTable = table.cells.filter((c) => c.w === table.width && table.width > 1).map((c) => c.text);
-    const tableNotes = [...table.lead.split("\n").reverse(), ...acrossTable, ...headings.filter((_, x) => mine[x]!.kind === "text").map((h) => h.raw)];
-    const leadUnit = tableNotes.map(findUnit).find((u) => u !== null) ?? null;
+    const notes = [...table.lead.split("\n").reverse(), ...acrossTable];
+    const names = headings.filter((_, x) => mine[x]!.kind === "text").map((h) => h.raw);
+    const leadUnit = [...notes.map(findUnitInNote), ...names.map(findUnit)].find((u) => u !== null) ?? null;
     const units = headings.map((h, x) => (mine[x]!.kind === "money" ? h.unit : null) ?? leadUnit ?? "원");
-    const unknownUnit = [...tableNotes, ...headings.map((h) => h.raw)].map(findUnknownUnit).find((u) => u !== null);
+    const unknownUnit = [...notes, ...headings.map((h) => h.raw)].map(findUnknownUnit).find((u) => u !== null);
     if (unknownUnit && !leadUnit && mine.some((c) => c.kind === "money"))
       report("unit", "표에 적힌 단위를 적용하지 못했습니다", `'${unknownUnit}'이라고 적혀 있습니다. 숫자에 곱하지 않았으니 금액을 확인하세요.`, [place(null, null)]);
     noteHeadings(layout, doc);
