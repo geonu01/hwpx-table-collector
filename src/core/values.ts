@@ -49,14 +49,23 @@ function toNumber(sign: string | undefined, digits: string, scale: bigint): numb
 const UNIT_WORD = String.raw`(?<![가-힣\d,])(십만|백만|천만|십억|천|만|억)?\s*원(?![가-힣])`;
 /** '(천원)'처럼 괄호 안에 단위만 적은 글 */
 const BARE_NOTE = new RegExp(String.raw`[(（[]\s*${UNIT_WORD}\s*[)）\]]`);
-/** '(단위: 천원)', '단위 : 천원', '[금액단위 천원, 명]'. 괄호가 없으면 그 줄 끝까지 본다. */
-const UNIT_NOTE = /[(（[]?\s*(?<![가-힣])(?:금액\s*)?단위\s*[:：]?\s*([^)）\]\n]{1,24})[)）\]]?/;
+const SCALED_WON = String.raw`(?:십만|백만|천만|십억|천|만|억)\s*원`;
+/**
+ * '(단위: 천원)', '단위 : 천원', '단위 천원', '(금액단위 천원, 명)'.
+ * 쌍점이 있거나 바로 뒤에 금액 단위가 올 때만 안내로 본다. '단위가격', '단위(EA)', '단위사업명'은 열 이름이다.
+ */
+const UNIT_NOTES = [
+  /[(（[]?\s*(?<![가-힣])(?:금액\s*)?단위\s*[:：]\s*([^)）\]\n]{1,24})[)）\]]?/,
+  new RegExp(String.raw`[(（[]\s*(?:금액\s*)?단위\s*(${SCALED_WON}[^)）\]\n]{0,16})[)）\]]`),
+  new RegExp(String.raw`(?<![가-힣])(?:금액\s*)?단위\s*(${SCALED_WON})(?![가-힣])`),
+];
+const unitNote = (text: string) => UNIT_NOTES.map((pattern) => pattern.exec(text)).find((match) => match) ?? null;
 
 /** 글에 적힌 금액 단위. 서로 다른 단위가 함께 적혀 있으면 정할 수 없다. */
 export function findUnit(text: string): Unit | null {
   const bare = BARE_NOTE.exec(text);
   if (bare) return `${bare[1] ?? ""}원` as Unit;
-  const note = UNIT_NOTE.exec(text)?.[1];
+  const note = unitNote(text)?.[1];
   if (!note) return null;
   const units = new Set([...note.matchAll(new RegExp(UNIT_WORD, "g"))].map((m) => `${m[1] ?? ""}원` as Unit));
   return units.size === 1 ? [...units][0]! : null;
@@ -64,12 +73,17 @@ export function findUnit(text: string): Unit | null {
 
 /** '단위: 천', '(단위: 천원, 만원)', '(단위: 달러)'처럼 금액의 크기를 바꾸지만 원으로 바꿀 수 없는 단위 안내 */
 export function findUnknownUnit(text: string): string | null {
-  const note = UNIT_NOTE.exec(text);
+  const note = unitNote(text);
   if (!note || findUnit(text)) return null;
   return /[십백천만억]|달러|불|엔|위안|유로|usd|[$€¥]/i.test(note[1]!) ? note[0].trim() : null;
 }
 
-export const removeUnit = (text: string) => text.replace(BARE_NOTE, "").replace(UNIT_NOTE, "");
+export function removeUnit(text: string): string {
+  const rest = text.replace(BARE_NOTE, "");
+  const note = unitNote(rest);
+  // 괄호 없이 적힌 '금액 단위: 천원'에서 금액은 열 이름이다.
+  return note ? rest.replace(note[0].replace(/^\s*금액\s*/, ""), "") : rest;
+}
 
 export const formatNumber = (value: number | bigint) => value.toLocaleString("ko-KR");
 export const formatWon = (value: number | bigint) => `${formatNumber(value)}원`;

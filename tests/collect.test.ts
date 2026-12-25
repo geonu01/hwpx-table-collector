@@ -140,6 +140,26 @@ describe("숫자와 합계", () => {
     }
   });
 
+  test("'단위'로 시작하는 열 이름을 지우지 않는다", async () => {
+    const c = collect(
+      await documentsOf(
+        { rows: [["품명", "단위(EA)", "수량", "단위가격", "금액"], ["볼트", "EA", "10", "100", "1,000"], ["너트", "EA", "20", "100", "2,000"]] },
+        { rows: [["단위가격", "품명", "단위(EA)", "수량", "금액"], ["100", "핀", "EA", "10", "1,000"], ["100", "못", "EA", "25", "2,500"]] },
+      ),
+    );
+    expect(c.columns.map((x) => [x.label, x.kind, x.summed])).toEqual([["품명", "text", false], ["단위(EA)", "text", false], ["수량", "count", false], ["단위가격", "money", false], ["금액", "money", true]]);
+    expect([total(c), kinds(c)]).toEqual([[6500n], []]);
+  });
+
+  test.each([["단위금액", 3000n], ["단위가격", 3000n]])("금액 열이 '%s' 하나뿐이면 그 열을 더한다", async (name, sum) => {
+    expect(total(collect(await documentsOf({ rows: [["단위사업명", name], ["교육", "1,000"], ["홍보", "2,000"]] })))).toEqual([sum]);
+  });
+
+  test("머리글 칸에 단위 안내만 적혀 있어도 이름을 잃지 않는다", async () => {
+    const c = collect(await documentsOf({ rows: [["품명", "(단위: 천원)"], ["가", "150"], ["나", "270"]] }));
+    expect(c.columns.map((x) => x.label)).toEqual(["품명", "(단위: 천원)"]);
+  });
+
   test("원으로 바꿀 수 없는 단위는 곱하지 않고 알린다", async () => {
     const c = collect(await documentsOf({ before: "(단위: 천)", rows: [HEAD, ["1", "가", "150"], ["2", "나", "250"]] }));
     expect(total(c)).toEqual([400n]);

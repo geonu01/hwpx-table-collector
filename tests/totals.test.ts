@@ -48,7 +48,7 @@ describe("합계를 뜻하는 이름", () => {
 });
 
 describe("처음 보는 이름", () => {
-  test.each(["전체", "결제하실 금액", "이번 달 사용분", "총 비용", "공급가액", "Amount due"])("'%s'이라도 앞줄들의 합이면 빼고 물어본다", async (name) => {
+  test.each(["전체", "결제하실 금액", "이번 달 사용분", "총 비용", "순공사비", "Amount due"])("'%s'이라도 앞줄들의 합이면 빼고 물어본다", async (name) => {
     for (const label of [[{ text: name, w: 2 }, { text: "1,500,000", x: 2 }], [name, "", "1,500,000"], [name, "6", "1,500,000"]]) {
       const c = await run([...two, label]);
       expect(total(c)).toBe(1_500_000);
@@ -88,9 +88,9 @@ describe("처음 보는 이름", () => {
     const c = await run(budget);
     expect(total(c)).toBe(3900);
     expect(asked(c)).toEqual([[1, "total"], [4, "total"]]);
-    // 적힌 합계가 이 해석과 맞으면 더 묻지 않는다.
+    // 이름이 합계가 아닌 줄을 뺀 것이므로, 적힌 합계와 맞아도 알리기는 한다.
     const stated = await run([...budget, ["합계", "3,900"]]);
-    expect([total(stated), open(stated).length]).toEqual([3900, 0]);
+    expect([total(stated), asked(stated)]).toEqual([3900, [[1, "total"], [4, "total"]]]);
   });
 
   test("묶음마다 있을 때: 위 줄을 묶은 줄과 전체를 묶은 줄", async () => {
@@ -110,6 +110,84 @@ describe("처음 보는 이름", () => {
     expect(total(c)).toBe(1_650_000);
     expect(c.rows.map((r) => r.values[0]!.text)).toEqual(["책상", "의자", "부가세"]);
     expect(open(c)).toEqual([]);
+  });
+});
+
+describe("적힌 합계와 총액이 다르면 알린다", () => {
+  const notes = (c: Collection) => c.documents[0]!.notes.join("\n");
+
+  test("합계 뒤에 자료를 더한 표: 넣어 두고, 합계에 없는 줄이라고 알린다", async () => {
+    for (const extra of ["900,000", "980,000", "50,000"]) {
+      const c = await run([HEAD, ["책상", "2", "700,000"], ["의자", "1", "280,000"], ["합계", "", "980,000"], ["배송 설치비", "1", extra]]);
+      expect(total(c)).toBe(980_000 + Number(extra.replaceAll(",", "")));
+      expect(open(c).map((i) => [i.kind, i.places.map((p) => p.y)])).toEqual([["uncovered", [4]]]);
+      expect(notes(c)).not.toMatch(/배송 설치비/);
+    }
+  });
+
+  test("합계 뒤의 줄이 앞줄과 수량, 금액까지 같아도 자료로 둔다", async () => {
+    const c = await run([HEAD, ["현수막", "3", "36,000"], ["합계금액", "", "36,000"], ["배너", "3", "36,000"]]);
+    expect([total(c), open(c).map((i) => i.kind)]).toEqual([72_000, ["uncovered"]]);
+  });
+
+  test("줄을 더하고 합계를 안 고친 표: 자료를 빼지 않고, 적힌 합계가 다르다고 알린다", async () => {
+    const c = await run([["항목", "금액"], ["강사비", "300,000"], ["교재", "200,000"], ["다과", "500,000"], ["합계", "500,000"]]);
+    expect([total(c), c.rows.length]).toEqual([1_000_000, 3]);
+    expect(open(c).map((i) => i.kind)).toContain("total");
+    expect(notes(c)).not.toMatch(/줄의 합이 같습니다/);
+    // 수량까지 우연히 맞아도 마찬가지다.
+    expect(total(await run([HEAD, ["가", "1", "100"], ["나", "2", "200"], ["다", "3", "300"], ["합계", "3", "300"]]))).toBe(600);
+  });
+
+  test("뒤에 붙은 줄까지 더한 합계가 또 있으면 알릴 것이 없다", async () => {
+    const c = await run([["항목", "금액"], ["강사비", "300,000"], ["교재", "200,000"], ["합계", "500,000"], ["부가세", "50,000"], ["총계", "550,000"]]);
+    expect([total(c), open(c).length]).toEqual([550_000, 0]);
+  });
+
+  test("합계에 없는 줄을 사용자가 정하면 더 묻지 않는다", async () => {
+    const rows: Rows = [HEAD, ["책상", "2", "700,000"], ["의자", "1", "280,000"], ["합계", "", "980,000"], ["배송", "1", "900,000"]];
+    const key = (await run(rows)).issues[0]!.decision!.rows[0]!;
+    const kept = await run(rows, { rows: { [key]: "data" } });
+    expect([total(kept), open(kept).length]).toEqual([1_880_000, 0]);
+    const removed = await run(rows, { rows: { [key]: "total" } });
+    expect([total(removed), open(removed).length]).toEqual([980_000, 0]);
+  });
+
+  test("누계가 줄의 합과 다르면 알린다", async () => {
+    const wrong = await run([["월", "금액"], ["1월", "1,000"], ["2월", "2,000"], ["누계", "9,000"]]);
+    expect([total(wrong), open(wrong).map((i) => i.kind)]).toEqual([3000, ["total"]]);
+    const right = await run([["월", "금액"], ["1월", "1,000"], ["2월", "2,000"], ["누계", "3,000"]]);
+    expect([total(right), open(right).length]).toEqual([3000, 0]);
+  });
+});
+
+describe("'강남 합계'처럼 다른 말이 붙은 합계 이름", () => {
+  test("합으로 확인되면 빼고, 아니면 넣어 두고 묻는다", async () => {
+    const pay: Rows = [["항목", "금액"], ["급여총액", "3,000,000"], ["4대보험", "미정"], ["퇴직금", "500,000"]];
+    const c = await run(pay);
+    expect([total(c), asked(c)]).toEqual([3_500_000, [[1, "data"]]]);
+    const group = await run([["지점", "금액"], ["강남 가", "60"], ["강남 나", "40"], ["강남 합계", "100"], ["서초 다", "250"], ["서초 합계", "250"], ["합계", "350"]]);
+    expect([total(group), group.rows.length, open(group).length]).toEqual([350, 3, 0]);
+  });
+
+  test("묶음 합계만 있는 표는 그 줄들이 자료다", async () => {
+    const parts: Rows = [["지점", "금액"], ["강남 합계", "100"], ["서초 합계", "200"], ["송파 합계", "300"]];
+    const c = await run(parts);
+    expect([total(c), c.rows.length]).toEqual([600, 3]);
+    // 같은 사정의 줄은 한 번에 묻는다.
+    expect(open(c)).toHaveLength(1);
+    expect(asked(c)).toEqual([[1, "data"], [2, "data"], [3, "data"]]);
+    const stated = await run([...parts, ["합계", "600"]]);
+    expect([total(stated), stated.rows.length, open(stated).length]).toEqual([600, 3, 0]);
+  });
+});
+
+describe("품목이 한 줄뿐일 때", () => {
+  test.each(["견적금액", "총 견적가", "계약금액", "여기까지"])("금액이 같은 끝줄 '%s'을 묻는다", async (name) => {
+    const c = await run([["항목", "금액"], ["강사비", "300,000"], [name, "300,000"]]);
+    expect(asked(c).map(([y]) => y)).toEqual([2]);
+    const priced = await run([["품명", "수량", "단가", "금액"], ["책상", "2", "500,000", "1,000,000"], [name, "2", "500,000", "1,000,000"]]);
+    expect(asked(priced).map(([y]) => y)).toEqual([2]);
   });
 });
 
@@ -215,40 +293,55 @@ describe("빠진 줄을 숨기지 않는다", () => {
   });
 });
 
-// 손으로 떠올린 경우만으로는 부족해서, 표를 무작위로 만들어 "틀렸는데 말이 없는" 경우가 없는지 본다.
+// 경우를 하나씩 막는 것으로는 부족해서, 표를 무작위로 만들어 언제나 지켜져야 할 규칙을 본다.
 // 씨앗을 고정해 언제 돌려도 같은 표가 나온다.
-test("무작위 표 4,000개에서 총액이 틀리면 반드시 그 줄을 알린다", () => {
+const KINDS = ["합계 줄 없음", "아는 이름", "모르는 이름", "틀린 합계", "맨 위 합계", "합계 뒤에 자료 추가", "줄을 더하고 합계를 안 고침"] as const;
+
+test.each(KINDS)("무작위 표에서도 규칙을 지킨다: %s", (kind) => {
   let seed = 20261225;
-  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
   const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
   const heads = [["품명", "수량", "금액"], ["품명", "금액"], ["구분", "품명", "금액"], ["신청번호", "부서", "품명", "수량", "단가", "금액"]];
   const known = ["합계", "합계금액", "총액", "계", "Total", "총 3건"];
-  const unknown = ["전체", "결제하실 금액", "이번 달 지출", "공급가", "", "여기까지"];
+  const unknown = ["전체", "결제하실 금액", "이번 달 지출", "견적금액", "", "여기까지"];
 
-  let wrong = 0;
-  for (let t = 0; t < 4000; t++) {
+  for (let t = 0; t < 1500; t++) {
     const head = pick(heads);
-    const step = pick([100, 1000, 137]);
-    const items = Array.from({ length: between(2, 7) }, (_, i) => {
+    const step = pick([100, 1000, 5000, 137]);
+    const items = Array.from({ length: between(2, 8) }, (_, i) => {
       const [count, price] = [between(1, 5), between(1, 12) * step];
       const amount = head.includes("단가") ? count * price : price;
       const cells: Record<string, string> = { 품명: pick(["책상", "의자", "온도계", "총계정원장"]), 수량: `${count}`, 단가: `${price}`, 금액: `${amount}`, 구분: pick(["사무", "전산"]), 신청번호: `N-${i}`, 부서: "총무팀" };
       return { amount, line: head.map((h) => cells[h]!) };
     });
-    const truth = items.reduce((sum, item) => sum + item.amount, 0);
-    const kind = pick(["없음", "아는 이름", "모르는 이름", "틀린 합계", "맨 위"] as const);
-    const amount = kind === "틀린 합계" ? truth + pick([-1, 1]) * step : truth;
-    const label = kind === "모르는 이름" || (kind === "맨 위" && random() < 0.5) ? pick(unknown) : pick(known);
-    const extra = random() < 0.5 && head.length > 2 ? [{ text: label, w: head.length - 1 }, { text: `${amount}`, x: head.length - 1 }] : head.map((_, i) => (i === 0 ? label : i === head.length - 1 ? `${amount}` : ""));
+    const sumOf = (list: typeof items) => list.reduce((sum, item) => sum + item.amount, 0);
+    const truth = sumOf(items);
+    const late = kind === "합계 뒤에 자료 추가" || kind === "줄을 더하고 합계를 안 고침";
+    const written = kind === "틀린 합계" ? truth + pick([-1, 1]) * step : late ? sumOf(items.slice(0, -1)) : truth;
+    const label = kind === "모르는 이름" || (kind === "맨 위 합계" && random() < 0.5) ? pick(unknown) : pick(known);
+    const line = random() < 0.5 && head.length > 2 ? [{ text: label, w: head.length - 1 }, { text: `${written}`, x: head.length - 1 }] : head.map((_, i) => (i === 0 ? label : i === head.length - 1 ? `${written}` : ""));
     const body = items.map((item) => item.line);
-    const rows = [head, ...(kind === "없음" ? body : kind === "맨 위" ? [extra, ...body] : [...body, extra])];
+    const rows: Rows = [head, ...(kind === "합계 줄 없음" ? body : kind === "맨 위 합계" ? [line, ...body] : kind === "합계 뒤에 자료 추가" ? [...body.slice(0, -1), line, body.at(-1)!] : [...body, line])];
+    const totalAt = kind === "합계 줄 없음" ? -1 : rows.indexOf(line);
 
     const c = collect([{ name: "무작위.hwpx", tables: [tableFromSpec({ rows, widths: head.map(() => 1) }, 1)], failure: null }]);
-    if (total(c) === truth) continue;
-    wrong += 1;
-    expect(open(c).some((i) => i.decision || i.kind === "total"), JSON.stringify(rows)).toBe(true);
+    const shown = JSON.stringify(rows);
+    const isKnown = known.includes(label);
+    const isAsked = (y: number) => open(c).some((i) => i.decision && i.places.some((p) => p.y === y));
+    const left = rows.map((_, y) => y).filter((y) => y > 0 && !c.rows.some((r) => r.y === y));
+
+    // 1. 합계 이름이 없는 줄을 뺄 때는 반드시 묻는다.
+    for (const y of left) if (y !== totalAt || !isKnown) expect(isAsked(y), `${y}번째 줄을 말없이 뺌 ${shown}`).toBe(true);
+    // 2. '같습니다'는 실제로 견줘서 같은 줄에만 적는다.
+    const same = c.documents[0]!.notes.filter((n) => n.includes("줄의 합이 같습니다"));
+    if (same.length > 0) {
+      expect(isKnown && kind !== "틀린 합계" && kind !== "줄을 더하고 합계를 안 고침", shown).toBe(true);
+      for (const item of items) expect(same.join(), shown).not.toContain(`'${item.line[0]}'`);
+    }
+    // 3. 총액이 적힌 합계와 다르면 반드시 알린다.
+    if (totalAt > 0 && isKnown && total(c) !== written) expect(open(c).some((i) => ["total", "uncovered"].includes(i.kind)), `적힌 합계와 다른데 말이 없음 ${shown}`).toBe(true);
+    // 4. 총액이 실제와 다르면 그 표에 물어본 것이 있다.
+    if (total(c) !== truth) expect(open(c).some((i) => i.decision), `총액 ${total(c)} 실제 ${truth} ${shown}`).toBe(true);
   }
-  // 전부 맞았다면 애매한 표가 만들어지지 않은 것이라 검사한 것이 없다.
-  expect(wrong).toBeGreaterThan(0);
 }, 60_000);

@@ -31,6 +31,10 @@ describe("금액 읽기", () => {
   });
 });
 
+test.each(["단위", "단위(EA)", "단위가격", "단위 가격", "단위금액", "단위수량", "단위사업명", "(단위사업)", "단위원", "단위당 원가"])("'%s'는 단위 안내가 아니라 이름이다", (name) => {
+  expect([removeUnit(name), findUnit(name), findUnknownUnit(name)]).toEqual([name, null, null]);
+});
+
 test("수량은 숫자만 적힌 것만 읽는다", () => {
   expect(["3", "1,200", "-4", "3개", "두 개", ""].map(parseCount)).toEqual([3, 1200, -4, null, null, null]);
 });
@@ -43,5 +47,5 @@ test("단위 안내를 찾고 이름에서 떼어 낸다", () => {
   ];
   for (const [text, unit] of units) expect([text, findUnit(text)]).toEqual([text, unit]);
   expect(["단위: 천", "(단위: 천원, 만원)", "단위 : 달러", "(단위: 개)", "단위: 천원", "단위 사업"].map(findUnknownUnit)).toEqual(["단위: 천", "(단위: 천원, 만원)", "단위 : 달러", null, null, null]);
-  expect(removeUnit("금액(단위:천원)")).toBe("금액");
+  expect(["금액(단위:천원)", "단가(천원)", "금액 단위: 천원", "수량(단위: EA)"].map((t) => removeUnit(t).trim())).toEqual(["금액", "단가", "금액", "수량"]);
 });

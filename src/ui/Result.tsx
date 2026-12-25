@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { collect, sumLabel, type Choices, type SourceDocument } from "../core/collect.ts";
+import { collect, sumLabel, type Choices, type IssueKind, type SourceDocument } from "../core/collect.ts";
 import type { Role } from "../core/total-rows.ts";
 import { formatNumber, formatWon } from "../core/values.ts";
 import { excelInWorker } from "../worker/client.ts";
@@ -33,7 +33,9 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
 
   const read = documents.filter((d) => d.rows > 0).length;
   const unread = documents.length - read;
-  const undecided = open.filter((i) => i.kind === "total-row").flatMap((i) => i.places).length;
+  const linesOf = (kind: IssueKind) => open.filter((i) => i.kind === kind).flatMap((i) => i.places).length;
+  const undecided = linesOf("total-row");
+  const uncovered = linesOf("uncovered");
   // 금액 열이 여럿이면 이름에 '금액'이나 '합계'가 든 열을 앞세운다.
   const main = totals.find((t) => /금액|합계|총액/.test(columns[t.column]!.key)) ?? totals.at(-1);
 
@@ -86,6 +88,7 @@ export function Result({ documents: sources, sample, onPick, onStartOver }: Prop
             <dd>{formatWon(main.value)}</dd>
             {main.unread > 0 && <dd className="figure-note">읽지 못한 {main.unread}칸은 뺀 값</dd>}
             {undecided > 0 && <dd className="figure-note">합계인지 확인할 줄 {undecided}개</dd>}
+            {uncovered > 0 && <dd className="figure-note">적힌 합계에 없는 줄 {uncovered}개를 더한 값</dd>}
           </dl>
         )}
         <div className="summary-actions">

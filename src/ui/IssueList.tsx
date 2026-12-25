@@ -70,7 +70,7 @@ export function IssueList({ collection, sources, selected, onSelect, onDecide }:
                     <div className="decision" role="group" aria-label={issue.places.length > 1 ? "이 줄들을 어떻게 할까요" : "이 줄을 어떻게 할까요"}>
                       {ROLES.map(([role, label]) => (
                         <button key={role} type="button" aria-pressed={issue.decision!.role === role} onClick={() => onDecide(issue.decision!.rows, role)}>
-                          {label}
+                          {issue.kind === "uncovered" && role === "total" ? "빼기" : label}
                         </button>
                       ))}
                     </div>

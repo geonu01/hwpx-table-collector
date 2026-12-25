@@ -1,7 +1,7 @@
 // 문서마다 읽은 표를 같은 열끼리 한 표로 모으고, 사람이 봐야 할 곳을 찾는다.
 // 값을 고치거나 빈 칸을 채우지 않는다. 바꿔 읽은 것은 모두 notes에, 확신할 수 없는 것은 issues에 남긴다.
 import type { Cell, SourceTable } from "./hwpx.ts";
-import { isHint, judgeRows, totalLabel, type LabelKind, type Reason, type Role, type RowFacts, type Verdict } from "./total-rows.ts";
+import { isHint, judgeRows, totalLabel, type Label, type Reason, type Role, type RowFacts } from "./total-rows.ts";
 import { findUnit, findUnknownUnit, formatNumber, formatWon, isDash, parseCount, parseWon, removeUnit, type Unit } from "./values.ts";
 
 export interface SourceDocument {
@@ -57,7 +57,7 @@ export interface Row {
   values: (Value | null)[];
 }
 
-export type IssueKind = "failed" | "shape" | "columns" | "unit" | "empty" | "number" | "merged" | "duplicate" | "total" | "total-row" | "content";
+export type IssueKind = "failed" | "shape" | "columns" | "unit" | "empty" | "number" | "merged" | "duplicate" | "total" | "total-row" | "uncovered" | "content";
 
 export interface Place {
   document: number;
@@ -127,7 +127,8 @@ const MONEY_NAME = /(금액|비용|사업비|예산|단가|가격|대금|액)$/;
 const MAYBE_MONEY_NAME = /(금|비|료|세|가|요금|급여|수당|매출|매입|지출|수입)$/;
 const SUM_NAME = /(합계|총계|소계|계)$/;
 const UNIT_PRICE_NAME = /단가$/;
-const PRICE_NAME = /가격$/;
+/** 단가일 수도, 그 자체가 금액일 수도 있는 이름 */
+const PRICE_NAME = /가격$|^단위당?(금액|비용)$/;
 const COUNT_NAME = /(수량|인원|개수|건수|매수|부수)$/;
 const KEY_NAME = /(신청|접수|관리|주문|요청|등록|문서|계약|발주|구매|신고|청구)번호$/;
 const LINE_NUMBER_NAME = /^(연번|순번|번호|no\.?)$/i;
@@ -206,7 +207,8 @@ function layOut(document: number, table: SourceTable): Layout {
       if (cell) cells.add(cell);
     }
     const texts = [...cells].map((c) => c.text).filter(Boolean);
-    const label = texts.map((t) => tidy(removeUnit(t))).join("·") || `${x + 1}열`;
+    // 단위 안내를 떼고 남는 것이 없으면 적힌 그대로를 이름으로 쓴다. 열 이름을 잃는 것보다 낫다.
+    const label = texts.map((t) => tidy(removeUnit(t))).filter(Boolean).join("·") || tidy(texts.join(" ")) || `${x + 1}열`;
     const key = compact(label);
     const count = (used.get(key) ?? 0) + 1;
     used.set(key, count);
@@ -311,7 +313,7 @@ function factsOf({ grid, bodyStart }: Layout, mine: Column[], y: number, numberA
 
   // 이 줄에서 시작한 글자 칸만 본다. 위에서 내려온 합친 칸은 묶음 이름이다.
   const own = cells.flatMap((cell, x) => (cell?.text && cell.y === y && cell.x === x && !isDash(cell.text) ? [{ cell, x }] : []));
-  let label: LabelKind | null = null;
+  let label: Label | null = null;
   let labelAt = -1;
   for (const { cell, x } of own) {
     if (mine[x]!.kind !== "text" && numberAt(y, x).state === "number") continue;
@@ -336,6 +338,7 @@ function factsOf({ grid, bodyStart }: Layout, mine: Column[], y: number, numberA
     merged: !!first && first.cell.w > (grid[bodyStart - 1]?.[first.x]?.w ?? 1),
     thin: words.length <= 1 && mine.some((c, x) => !fold(cells[x]) && !isNamed(c.key, OPTIONAL_NAME) && usuallyFilled(y, x)),
     named: words.length > 0,
+    solo: own.filter(({ x }) => mine[x]!.kind === "text").length === 1,
     hinted: words.some(({ cell }) => isHint(cell.text)),
     priced: price != null && count != null && money.map(valueAt).includes(price * count),
     main: main.map(valueAt),
@@ -344,11 +347,35 @@ function factsOf({ grid, bodyStart }: Layout, mine: Column[], y: number, numberA
   };
 }
 
+interface StatedCheck {
+  /** 자료 후보 줄 가운데 몇 번째인지 */
+  index: number;
+  label: Label;
+  result: "same" | "different" | "unknown";
+  /** 적힌 값이 어느 줄들의 합인지 */
+  covers: number[];
+}
+
+/** 바로 앞에 이어진 줄 몇 개의 합과 같은지. 소계는 여러 겹일 수 있다. */
+function endingRun(earlier: number[], valueOf: (n: number) => bigint, stated: bigint): number[] | undefined {
+  let sum = 0n;
+  for (let n = earlier.length - 1; n >= 0; n--) {
+    sum += valueOf(earlier[n]!);
+    if (sum === stated) return earlier.slice(n);
+  }
+  return undefined;
+}
+
+/** "'가', '나' 줄", 많으면 "'가', '나', '다' 등 7줄" */
+const listOf = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} 등 ${names.length}줄` : `${names.join(", ")} 줄`);
+
 const TOTAL_REASONS: Record<Reason, string> = {
   plain: "",
   label: "",
   user: "",
   mixed: "합계를 뜻하는 이름이 있지만 다른 내용도 함께 적혀 있습니다.",
+  compound: "합계를 뜻하는 이름이지만 다른 줄의 합과 같지 않습니다.",
+  same: "앞줄과 금액이 같습니다. 품목이 하나뿐인 표의 합계일 수 있습니다.",
   above: "앞줄들을 더한 값과 같습니다.",
   below: "아래 줄들을 더한 값과 같습니다.",
   size: "앞줄을 모두 더한 값보다 작지 않습니다.",
@@ -505,12 +532,11 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     const spread = new Set<string>();
     let bareNumbers = 0;
 
-    lines.data.forEach((y, i) => {
-      const verdict = verdicts[i]!;
-      const rowIndex = verdict.role === "data" ? readRow(y) : null;
-      askAboutTotal(y, verdict, rowIndex);
-    });
-    checkStatedTotals();
+    const rowIndexes = lines.data.map((y, i) => (verdicts[i]!.role === "data" ? readRow(y) : null));
+    const checks = checkStatedTotals();
+    const uncovered = findUncovered(checks);
+    askAboutTotals(uncovered);
+    noteTotals(checks);
     noteLines();
 
     if (bareNumbers > 0) {
@@ -598,82 +624,131 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
     }
 
     /** 확실하지 않으면 조용히 넣거나 빼지 않는다. 지금 어떻게 했는지 알리고 바꿀 수 있게 한다. */
-    function askAboutTotal(y: number, { role, sure, reason }: Verdict, rowIndex: number | null): void {
-      const here = place(y, null, rowIndex);
-      const decision = { rows: [rowId(document, table.no, y)], role };
-      const name = nameOf(y);
-      if (reason === "user") {
-        doc.notes.push(`${name} 줄은 직접 ${role === "total" ? "합계로 정해 뺐습니다" : "자료로 정해 넣었습니다"}`);
-        report("total-row", `${name} 줄은 직접 정했습니다`, role === "total" ? "합계로 보고 뺐습니다." : "자료로 넣었습니다.", [here], { decision, settled: true });
-        return;
+    function askAboutTotals(uncovered: Set<number>): void {
+      const together = new Map<string, number[]>();
+      verdicts.forEach(({ role, ask, reason }, i) => {
+        const y = lines.data[i]!;
+        const name = nameOf(y);
+        if (reason === "user") {
+          doc.notes.push(`${name} 줄은 직접 ${role === "total" ? "빼기로" : "넣기로"} 정했습니다`);
+          report("total-row", `${name} 줄은 직접 정했습니다`, role === "total" ? "뺐습니다." : "자료로 넣었습니다.", [place(y, null, rowIndexes[i])], {
+            decision: { rows: [rowId(document, table.no, y)], role },
+            settled: true,
+          });
+        } else if (ask && !uncovered.has(i)) {
+          // 사정이 같은 줄은 한 번에 묻는다. 묶음 제목이나 지점 합계는 한 표에 여러 줄이 함께 나온다.
+          const key = reason === "group" || reason === "compound" ? `${reason} ${role}` : `${i}`;
+          together.set(key, [...(together.get(key) ?? []), i]);
+        }
+      });
+      for (const list of together.values()) {
+        const { role, reason } = verdicts[list[0]!]!;
+        const ys = list.map((i) => lines.data[i]!);
+        const amount = list.length === 1 ? amountOf(ys[0]!) : "";
+        const names = listOf(ys.map(nameOf));
+        report(
+          "total-row",
+          role === "total" ? `${names}을 합계로 보고 뺐습니다` : `${names}이 합계인지 확인하세요`,
+          [
+            amount && `${amount}입니다.`,
+            TOTAL_REASONS[reason],
+            role === "total" ? "합계 줄이 아니면 자료로 넣어야 합니다." : "지금은 자료로 넣었습니다. 합계 줄이면 빼야 두 번 더해지지 않습니다.",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          list.map((i) => place(lines.data[i]!, null, rowIndexes[i])),
+          { decision: { rows: ys.map((y) => rowId(document, table.no, y)), role } },
+        );
       }
-      if (sure) return;
-      // 묶음 제목은 한 표에 여러 줄이 함께 나오므로 한 번에 묻는다.
-      const together = issues.find((i) => i.kind === "total-row" && i.decision?.role === role && reason === "group" && i.places[0]!.document === document && i.places[0]!.table === table.no && i.title.startsWith("묶음"));
-      if (together) {
-        together.places.push(here);
-        together.decision!.rows.push(...decision.rows);
-        return;
-      }
-      const amount = amountOf(y);
-      report(
-        "total-row",
-        reason === "group"
-          ? role === "total" ? "묶음 제목으로 보이는 줄을 뺐습니다" : "묶음 제목인지 확인할 줄이 있습니다"
-          : role === "total" ? `${name} 줄을 합계로 보고 뺐습니다` : `${name} 줄이 합계인지 확인하세요`,
-        [amount && `${amount}입니다.`, TOTAL_REASONS[reason], role === "total" ? "합계 줄이 아니면 자료로 넣어야 합니다." : "지금은 자료로 넣었습니다. 합계 줄이면 빼야 두 번 더해지지 않습니다."].filter(Boolean).join(" "),
-        [here],
-        { decision },
-      );
     }
 
-    function checkStatedTotals(): void {
-      const names: string[] = [];
-      let compared = 0;
-      let wrong = 0;
-      lines.data.forEach((y, i) => {
+    /** 합계 이름이 적힌 줄마다 실제로 어느 줄들의 합과 같은지 견준다. 같지 않으면 그 자리에서 알린다. */
+    function checkStatedTotals(): StatedCheck[] {
+      return lines.data.flatMap((y, i): StatedCheck[] => {
         const { label } = facts[i]!;
-        if (verdicts[i]!.role !== "total" || verdicts[i]!.reason === "user") return;
-        names.push(nameOf(y));
-        if (!label || label === "running" || dataLines.length === 0) return;
-        const earlier = lines.data.slice(0, i).filter((_, n) => verdicts[n]!.role === "data");
+        if (!label || verdicts[i]!.role !== "total" || verdicts[i]!.reason === "user") return [];
+        const check: StatedCheck = { index: i, label, result: "unknown", covers: [] };
+        const isData = (n: number) => verdicts[n]!.role === "data";
+        const between = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, n) => from + n).filter(isData);
+        const whole = between(0, verdicts.length);
+        if (whole.length === 0) return [check];
+        const earlier = between(0, i);
         const lastTotal = verdicts.slice(0, i).findLastIndex((v) => v.role === "total");
         const nextTotal = verdicts.findIndex((v, n) => n > i && v.role === "total");
-        const between = (from: number, to: number) => lines.data.slice(from, to).filter((_, n) => verdicts[from + n]!.role === "data");
+        // 합계는 표 끝에도, 맨 위에도, 묶음마다도 적힌다.
+        const ranges = [whole, earlier, between(lastTotal + 1, i), between(i + 1, nextTotal < 0 ? verdicts.length : nextTotal)];
 
         headings.forEach((_, x) => {
           const column = mine[x]!;
           const written = numberAt(y, x);
           if (column.kind === "text" || (column.kind === "money" && !column.summed) || written.state !== "number") return;
-          // 읽지 못한 칸이 있으면 맞는지 틀리는지 말할 수 없다. 그 칸은 따로 알린다.
-          if (dataLines.some((line) => ["unread", "wide"].includes(numberAt(line, x).state))) return;
-          const sumOf = (list: number[]) => list.reduce((sum, line) => sum + BigInt(numberAt(line, x).value ?? 0), 0n);
-          // 합계는 표 끝에도, 맨 위에도, 묶음마다도 적힌다. 어느 쪽으로든 맞으면 맞는 합계로 본다.
-          const whole = sumOf(dataLines);
-          const candidates = [whole, sumOf(earlier), sumOf(between(lastTotal + 1, i)), sumOf(between(i + 1, nextTotal < 0 ? lines.data.length : nextTotal))];
-          // 소계는 여러 겹일 수 있어 바로 앞 몇 줄의 합과 맞아도 된다.
-          if (label === "subtotal") {
-            let sum = 0n;
-            for (const line of [...earlier].reverse()) candidates.push((sum += BigInt(numberAt(line, x).value ?? 0)));
+          const stated = BigInt(written.value);
+          const valueOf = (n: number) => BigInt(numberAt(lines.data[n]!, x).value ?? 0);
+          const sumOf = (list: number[]) => list.reduce((sum, n) => sum + valueOf(n), 0n);
+          const isUnread = whole.some((n) => ["unread", "wide"].includes(numberAt(lines.data[n]!, x).state));
+          // 읽지 못한 칸이 있으면 맞는지 말할 수 없다. 다만 읽은 것만 더해도 이미 넘으면 틀린 합계다.
+          if (isUnread && (stated >= sumOf(earlier) || label.kind !== "total")) return;
+
+          let covers = isUnread ? undefined : ranges.find((list) => list.length > 0 && sumOf(list) === stated);
+          if (!covers && !isUnread && label.kind !== "total") covers = endingRun(earlier, valueOf, stated);
+          if (covers) {
+            if (check.result === "unknown") check.result = "same";
+            if (column.kind === "money" || check.covers.length === 0) check.covers = covers;
+            return;
           }
-          compared += 1;
-          if (candidates.includes(BigInt(written.value))) return;
-          wrong += 1;
+          check.result = "different";
           const show = column.kind === "money" ? formatWon : formatNumber;
-          const nearest = label === "subtotal" ? candidates[2]! : whole;
+          const nearest = sumOf(label.kind === "subtotal" ? ranges[2]! : whole);
+          const kindName = { total: "합계", subtotal: "소계", running: "누계" }[label.kind];
           report(
             "total",
-            `적힌 ${label === "subtotal" ? "소계가" : "합계가"} 줄의 합과 다릅니다`,
-            `${nameOf(y)} 줄의 ${topic(column.label)} 문서에는 ${show(written.value)}, 줄을 더하면 ${show(nearest)}입니다. 이 줄은 합계로 보고 뺐습니다.`,
+            `적힌 ${topic(kindName)} 줄의 합과 다릅니다`,
+            `${nameOf(y)} 줄의 ${topic(column.label)} 문서에는 ${show(written.value)}, 줄을 더하면 ${show(nearest)}입니다. ${label.kind === "running" ? "앞선 문서의 금액이 들어 있는 누계인지 확인하세요." : "이 줄은 합계로 보고 뺐습니다."}`,
             [place(y, x)],
             { decision: { rows: [rowId(document, table.no, y)], role: "total" } },
           );
         });
+        return [check];
       });
-      if (names.length === 0) return;
-      const listed = names.length > 3 ? `${names.slice(0, 3).join(", ")} 등 합계 ${names.length}줄` : `${names.join(", ")} 줄`;
-      const checked = wrong > 0 ? "" : compared > 0 ? ". 적힌 값과 줄의 합이 같습니다" : ". 읽지 못한 값이 있거나 견줄 값이 없어 맞는지는 보지 못했습니다";
-      doc.notes.push(`${listed}은 합계로 보고 뺐습니다${checked}`);
+    }
+
+    /**
+     * 적힌 합계가 맞더라도 그 합계에 들어 있지 않은 줄이 있으면 총액은 적힌 합계와 다르다.
+     * 합계를 적은 뒤에 줄을 더한 표가 그렇다. 자료로 넣되 반드시 알린다.
+     */
+    function findUncovered(checks: StatedCheck[]): Set<number> {
+      const isPlainTotal = (c: StatedCheck) => c.label.kind === "total" && !c.label.compound;
+      if (!checks.some((c) => isPlainTotal(c) && c.result === "same") || checks.some((c) => c.result !== "same")) return new Set();
+      const covered = new Set(checks.flatMap((c) => c.covers));
+      const missing = verdicts.flatMap((v, i) => (v.role === "data" && v.reason !== "user" && !covered.has(i) ? [i] : []));
+      if (missing.length === 0) return new Set();
+      const ys = missing.map((i) => lines.data[i]!);
+      const [stated] = checks.filter(isPlainTotal).slice(-1);
+      const x = mine.findIndex((c, n) => c.summed && numberAt(lines.data[stated!.index]!, n).state === "number");
+      const sum = x < 0 ? "" : `적힌 합계는 ${amountOf(lines.data[stated!.index]!)}, 모은 줄의 합은 ${formatWon(dataLines.reduce((s, y) => s + BigInt(numberAt(y, x).value ?? 0), 0n))}입니다. `;
+      report(
+        "uncovered",
+        `${listOf(ys.map(nameOf))}은 적힌 합계에 들어 있지 않습니다`,
+        `${sum}합계를 적은 뒤에 더한 줄인지 확인하세요. 지금은 자료로 넣었습니다.`,
+        missing.map((i) => place(lines.data[i]!, null, rowIndexes[i])),
+        { decision: { rows: ys.map((y) => rowId(document, table.no, y)), role: "data" } },
+      );
+      return new Set(missing);
+    }
+
+    /** '같습니다'는 실제로 견줘서 같은 줄에만 적는다. */
+    function noteTotals(checks: StatedCheck[]): void {
+      const checked = new Map(checks.map((c) => [c.index, c.result]));
+      const endings: [string, (i: number) => boolean][] = [
+        [". 적힌 값과 줄의 합이 같습니다", (i) => checked.get(i) === "same"],
+        [". 적힌 값과 줄의 합이 다릅니다", (i) => checked.get(i) === "different"],
+        [". 읽지 못한 값이 있거나 견줄 값이 없어 맞는지는 보지 못했습니다", (i) => checked.get(i) === "unknown"],
+        [". 합계라는 이름이 없어 확인할 곳에 올렸습니다", (i) => !checked.has(i)],
+      ];
+      for (const [ending, belongs] of endings) {
+        const names = verdicts.flatMap((v, i) => (v.role === "total" && v.reason !== "user" && belongs(i) ? [nameOf(lines.data[i]!)] : []));
+        if (names.length > 0) doc.notes.push(`${listOf(names)}은 합계로 보고 뺐습니다${ending}`);
+      }
     }
 
     function noteLines(): void {
@@ -784,7 +859,7 @@ export function collect(sources: SourceDocument[], choices: Choices = {}): Colle
         result.set(key, { key, label, kind, summed: kind === "money" && !isNamed(key, UNIT_PRICE_NAME), expected: layout === from });
       }
     const list = [...result.values()];
-    // '가격'은 수량이나 금액 열이 따로 있으면 단가이고, 혼자 있으면 그 자체가 금액이다.
+    // '가격', '단위금액'은 수량이나 금액 열이 따로 있으면 단가이고, 혼자 있으면 그 자체가 금액이다.
     for (const column of list)
       if (isNamed(column.key, PRICE_NAME)) column.summed &&= !list.some((c) => c !== column && c.kind !== "text");
     return list;
